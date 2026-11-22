@@ -11,6 +11,11 @@ import { BuildValidationError } from "./buildSecurity.mjs";
 import { createBuildQueueManager } from "./buildWorker.mjs";
 import { createCorsHandler } from "./cors.mjs";
 import { VaultError } from "./providerKeyVault.mjs";
+import { MyraaAppProjectStore, StudioStoreError } from "./appBuilder/MyraaAppProjectStore.mjs";
+import { MyraaAppGenerationTeam, sanitizeAiError } from "./appBuilder/MyraaAppGenerationTeam.mjs";
+import { MyraaAutoBuildRepair } from "./appBuilder/MyraaAutoBuildRepair.mjs";
+import { MyraaProjectIntegrationEngine } from "./appBuilder/MyraaProjectIntegrationEngine.mjs";
+import { buildProjectZipArchive } from "./appBuilder/MyraaZipExporter.mjs";
 import { MyraaMasterOrchestrator } from "./superBrain/MyraaMasterOrchestrator.mjs";
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -51,6 +56,23 @@ export function createMyraaBackendServer(options = {}) {
   const corsHandler = options.corsHandler || createCorsHandler(options);
   const masterOrchestrator =
     options.masterOrchestrator || new MyraaMasterOrchestrator({ aiRouter, ...options.superBrainOptions });
+  const studioStore = options.studioStore || new MyraaAppProjectStore(options);
+  const integrationEngine = options.integrationEngine || new MyraaProjectIntegrationEngine();
+  const appGenTeam =
+    options.appGenTeam ||
+    new MyraaAppGenerationTeam({
+      masterOrchestrator,
+      projectStore: studioStore,
+      integrationEngine
+    });
+  const autoBuildRepair =
+    options.autoBuildRepair ||
+    new MyraaAutoBuildRepair({
+      masterOrchestrator,
+      projectStore: studioStore,
+      buildManager,
+      integrationEngine
+    });
 
   return http.createServer(async (req, res) => {
     const corsResult = corsHandler.handle(req, res);
@@ -411,6 +433,15 @@ export function createMyraaBackendServer(options = {}) {
         return res.end();
       }
 
+      if (req.method === "GET" && pathname === "/v1/builds") {
+        const projectId = url.searchParams.get("projectId") || "";
+        return sendJson(res, 200, { jobs: buildManager.listJobsForUser(authUser.uid, projectId) });
+      }
+
+      if (req.method === "GET" && pathname === "/v1/builds/capabilities") {
+        return sendJson(res, 200, buildManager.getCapabilities());
+      }
+
       if (req.method === "POST" && pathname === "/v1/builds") {
         const body = await readJsonBody(req);
         const job = await buildManager.enqueueBuild({
@@ -421,6 +452,7 @@ export function createMyraaBackendServer(options = {}) {
           packageName: body.packageName,
           versionName: body.versionName || "1.0.0",
           versionCode: body.versionCode || 1,
+          runUnitTests: Boolean(body.runUnitTests),
           files: body.files
         });
         return sendJson(res, 202, job);
@@ -463,12 +495,246 @@ export function createMyraaBackendServer(options = {}) {
         return;
       }
 
+      // === MYRAA AI STUDIO: MULTI-AI ANDROID APP BUILDER ROUTES ===
+      if (req.method === "GET" && pathname === "/v1/studio/projects") {
+        return sendJson(res, 200, { projects: studioStore.listProjects(authUser.uid) });
+      }
+
+      if (req.method === "POST" && pathname === "/v1/studio/projects") {
+        const body = await readJsonBody(req);
+        const created = studioStore.createProject(authUser.uid, {
+          name: body.name,
+          packageName: body.packageName,
+          description: body.description,
+          compileSdk: body.compileSdk,
+          minSdk: body.minSdk,
+          targetSdk: body.targetSdk,
+          kotlinVersion: body.kotlinVersion,
+          agpVersion: body.agpVersion,
+          gradleVersion: body.gradleVersion,
+          versionName: body.versionName,
+          versionCode: body.versionCode,
+          initialFiles: Array.isArray(body.files) ? body.files : null
+        });
+        return sendJson(res, 201, { project: created });
+      }
+
+      const studioProjectMatch = pathname.match(/^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)$/);
+      if (studioProjectMatch) {
+        const projectId = studioProjectMatch[1];
+        if (req.method === "GET") {
+          return sendJson(res, 200, { project: studioStore.getProject(authUser.uid, projectId) });
+        }
+        if (req.method === "PATCH") {
+          const body = await readJsonBody(req);
+          const updated = studioStore.updateProjectMetadata(authUser.uid, projectId, body);
+          return sendJson(res, 200, { project: updated });
+        }
+        if (req.method === "DELETE") {
+          studioStore.deleteProject(authUser.uid, projectId);
+          return sendJson(res, 200, { deleted: true, projectId });
+        }
+      }
+
+      const studioFilesMatch = pathname.match(/^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/files$/);
+      if (studioFilesMatch) {
+        const projectId = studioFilesMatch[1];
+        const body = await readJsonBody(req);
+        if (req.method === "PUT") {
+          if (!body.path || typeof body.path !== "string") {
+            return sendJson(res, 400, { error: "File 'path' is required." });
+          }
+          const updated = studioStore.upsertFile(authUser.uid, projectId, {
+            filePath: body.path,
+            content: body.content ?? "",
+            updatedBy: body.updatedBy || "user"
+          });
+          return sendJson(res, 200, { project: updated });
+        }
+        if (req.method === "DELETE") {
+          const targetPath = String(body.path || url.searchParams.get("path") || "");
+          if (!targetPath) {
+            return sendJson(res, 400, { error: "File 'path' is required to delete." });
+          }
+          const updated = studioStore.deleteFile(authUser.uid, projectId, targetPath);
+          return sendJson(res, 200, { project: updated });
+        }
+      }
+
+      const studioValidateMatch = pathname.match(/^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/validate$/);
+      if (req.method === "POST" && studioValidateMatch) {
+        const project = studioStore.getProject(authUser.uid, studioValidateMatch[1]);
+        const report = integrationEngine.integrate({
+          project,
+          existingFiles: project.files,
+          specialistContributions: [],
+          incremental: true
+        });
+        return sendJson(res, 200, {
+          valid: report.valid,
+          errors: report.errors,
+          warnings: report.warnings
+        });
+      }
+
+      const studioSnapMatch = pathname.match(/^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/snapshots$/);
+      if (req.method === "POST" && studioSnapMatch) {
+        const body = await readJsonBody(req);
+        const result = studioStore.createSnapshot(authUser.uid, studioSnapMatch[1], {
+          summary: body.summary || "Manual workspace snapshot",
+          createdBy: "user",
+          changelog: Array.isArray(body.changelog) ? body.changelog : []
+        });
+        return sendJson(res, 201, result);
+      }
+
+      const studioRestoreMatch = pathname.match(
+        /^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/snapshots\/([A-Za-z0-9_\-]+)\/restore$/
+      );
+      if (req.method === "POST" && studioRestoreMatch) {
+        const result = studioStore.restoreSnapshot(
+          authUser.uid,
+          studioRestoreMatch[1],
+          studioRestoreMatch[2]
+        );
+        return sendJson(res, 200, result);
+      }
+
+      const studioGenMatch = pathname.match(/^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/generate$/);
+      if (req.method === "POST" && studioGenMatch) {
+        const body = await readJsonBody(req);
+        const generated = await appGenTeam.generateOrUpdateApp({
+          userId: authUser.uid,
+          projectId: studioGenMatch[1],
+          prompt: String(body.prompt || ""),
+          mode: body.mode || "AUTO"
+        });
+        return sendJson(res, 200, generated);
+      }
+
+      const studioStreamMatch = pathname.match(/^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/stream$/);
+      if (req.method === "POST" && studioStreamMatch) {
+        const body = await readJsonBody(req);
+        const abortController = new AbortController();
+        res.on("close", () => {
+          if (!res.writableEnded) abortController.abort();
+        });
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive"
+        });
+        try {
+          const result = await appGenTeam.generateOrUpdateApp({
+            userId: authUser.uid,
+            projectId: studioStreamMatch[1],
+            prompt: String(body.prompt || ""),
+            mode: body.mode || "AUTO",
+            signal: abortController.signal,
+            onProgress: (evt) => {
+              if (!res.writableEnded && !abortController.signal.aborted) {
+                res.write(`data: ${JSON.stringify({ progress: evt })}\n\n`);
+              }
+            }
+          });
+          if (!res.writableEnded && !abortController.signal.aborted) {
+            res.write(`data: ${JSON.stringify({ done: true, result })}\n\n`);
+          }
+        } catch (err) {
+          if (!res.writableEnded && !abortController.signal.aborted) {
+            res.write(
+              `data: ${JSON.stringify({
+                error: sanitizeAiError(err),
+                errorCode: err?.errorCode || "PROVIDER_ERROR",
+                errorCategory: err?.errorCategory || "PROVIDER_UNAVAILABLE",
+                httpStatus: err?.statusCode || 502
+              })}\n\n`
+            );
+          }
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      const studioBuildMatch = pathname.match(/^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/build$/);
+      if (req.method === "POST" && studioBuildMatch) {
+        const body = await readJsonBody(req);
+        const project = studioStore.getProject(authUser.uid, studioBuildMatch[1]);
+        const job = await buildManager.enqueueBuild({
+          userId: authUser.uid,
+          projectId: project.projectId,
+          buildType: body.buildType || "DEBUG",
+          appName: project.name,
+          packageName: project.packageName,
+          versionName: project.versionName,
+          versionCode: project.versionCode,
+          runUnitTests: Boolean(body.runUnitTests),
+          files: project.files.map((f) => ({ path: f.path, content: f.content }))
+        });
+        studioStore.recordBuildResult(authUser.uid, project.projectId, job, []);
+        return sendJson(res, 202, { job });
+      }
+
+      const studioBuildRepairMatch = pathname.match(
+        /^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/build-and-repair$/
+      );
+      if (req.method === "POST" && studioBuildRepairMatch) {
+        const body = await readJsonBody(req);
+        const outcome = await autoBuildRepair.buildAndRepair({
+          userId: authUser.uid,
+          projectId: studioBuildRepairMatch[1],
+          buildType: body.buildType || "DEBUG",
+          maxRepairAttempts: body.maxRepairAttempts ?? 2,
+          runUnitTests: Boolean(body.runUnitTests)
+        });
+        return sendJson(res, 200, outcome);
+      }
+
+      const studioRecordBuildMatch = pathname.match(
+        /^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/builds\/([A-Za-z0-9_\-]+)\/sync$/
+      );
+      if (req.method === "POST" && studioRecordBuildMatch) {
+        const job = buildManager.getJob(studioRecordBuildMatch[2]);
+        if (!job) return sendJson(res, 404, { error: "Build job not found." });
+        if (job.userId !== authUser.uid) return sendJson(res, 403, { error: "Forbidden." });
+        const updated = studioStore.recordBuildResult(authUser.uid, studioRecordBuildMatch[1], job);
+        return sendJson(res, 200, { project: updated, job });
+      }
+
+      const studioExportMatch = pathname.match(/^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/export$/);
+      if (req.method === "GET" && studioExportMatch) {
+        const project = studioStore.getProject(authUser.uid, studioExportMatch[1]);
+        const safeSlug =
+          project.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "") || "myraa-android-app";
+        const zipBuf = buildProjectZipArchive(project.files, {
+          rootDir: safeSlug,
+          timestampMs: project.updatedAtEpochMs
+        });
+        res.writeHead(200, {
+          "content-type": "application/zip",
+          "content-length": zipBuf.length,
+          "content-disposition": `attachment; filename="${safeSlug}-source.zip"`
+        });
+        res.end(zipBuf);
+        return;
+      }
+
       return sendJson(res, 404, { error: "Endpoint not found." });
     } catch (err) {
       if (err instanceof AuthError) {
         return sendJson(res, err.statusCode, {
           error: err.message,
           errorCode: err.errorCode || "FIREBASE_AUTH_REQUIRED"
+        });
+      }
+      if (err instanceof StudioStoreError) {
+        return sendJson(res, err.statusCode, {
+          error: err.message,
+          errorCode: err.errorCode || "STUDIO_ERROR"
         });
       }
       if (err instanceof VaultError) {

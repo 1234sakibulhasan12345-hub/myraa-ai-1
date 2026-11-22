@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Hammer,
   History,
   Home,
   Info,
@@ -27,6 +28,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { id: "dashboard", label: "Home Dashboard", icon: Home },
   { id: "chat", label: "AI Chat", icon: Bot },
+  { id: "studio", label: "App Builder Studio", icon: Hammer },
   { id: "voice", label: "Voice Assistant", icon: Mic },
   { id: "providers", label: "AI Providers", icon: Server },
   { id: "models", label: "Model Management", icon: Cpu },

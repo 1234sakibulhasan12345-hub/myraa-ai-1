@@ -516,9 +516,102 @@ a:focus-visible {
   }
 }
 
+/* MYRAA AI Studio IDE */
+.studio-role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.studio-role-chip {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(6, 7, 20, 0.55);
+}
+
+.studio-role-chip.active {
+  border-color: var(--cyber-blue);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.studio-role-chip.done {
+  border-color: rgba(45, 212, 191, 0.4);
+}
+
+.studio-ide-grid {
+  display: grid;
+  grid-template-columns: 270px minmax(320px, 1fr) 360px;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.studio-code-editor {
+  flex: 1;
+  min-height: 430px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.studio-console-log {
+  margin: 0;
+  padding: 10px;
+  border-radius: 10px;
+  background: #050611;
+  border: 1px solid var(--border-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.studio-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.studio-meta-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.studio-meta-grid span {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.spin-icon {
+  animation: myraaSpin 1s linear infinite;
+}
+
+@keyframes myraaSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 1120px) {
+  .studio-ide-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .orb-ring-1,
-  .orb-ring-2 {
+  .orb-ring-2,
+  .spin-icon {
     animation: none !important;
   }
   * {

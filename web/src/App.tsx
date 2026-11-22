@@ -14,6 +14,7 @@ import { OverviewPage } from "./pages/OverviewPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { ProvidersPage } from "./pages/ProvidersPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { StudioBuilderPage } from "./pages/StudioBuilderPage";
 import { VoiceAssistantPage } from "./pages/VoiceAssistantPage";
 import {
   signOutWeb,
@@ -656,6 +657,10 @@ export function App() {
           onStopGeneration={handleStopGeneration}
           onNewChat={() => void handleNewChat()}
         />
+      )}
+
+      {activePage === "studio" && (
+        <StudioBuilderPage backendUrl={backendUrl} />
       )}
 
       {activePage === "voice" && (

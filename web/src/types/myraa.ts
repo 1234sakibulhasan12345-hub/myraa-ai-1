@@ -1,6 +1,7 @@
 export type NavPageId =
   | "dashboard"
   | "chat"
+  | "studio"
   | "voice"
   | "providers"
   | "models"
@@ -316,3 +317,189 @@ export const ANDROID_ONLY_CAPABILITIES: AndroidOnlyCapability[] = [
     notice: "This feature requires the MYRAA Android application."
   }
 ];
+
+export interface StudioProjectFile {
+  path: string;
+  content: string;
+  updatedBy?: string;
+  updatedAtEpochMs?: number;
+}
+
+export interface StudioProjectSnapshot {
+  snapshotId: string;
+  versionNumber: number;
+  summary: string;
+  createdBy: string;
+  changelog: string[];
+  createdAtEpochMs: number;
+  files: Array<{ path: string; content: string }>;
+}
+
+export interface StudioParsedBuildError {
+  file: string;
+  line: number;
+  column: number;
+  severity: "ERROR" | "WARNING" | string;
+  tool: string;
+  message: string;
+  excerpt: string;
+}
+
+export interface StudioBuildArtifact {
+  jobId: string;
+  fileName: string;
+  downloadPath: string;
+  sha256: string;
+  sizeBytes: number;
+  buildType: "DEBUG" | "RELEASE" | string;
+  apkVerified: boolean;
+  signatureVerified?: boolean;
+  expiresAtEpochMs: number;
+}
+
+export interface StudioBuildJob {
+  jobId: string;
+  userId: string;
+  projectId: string;
+  buildType: "DEBUG" | "RELEASE" | string;
+  appName: string;
+  packageName: string;
+  versionName: string;
+  versionCode: number;
+  status:
+    | "QUEUED"
+    | "PREPARING_WORKSPACE"
+    | "RUNNING_GRADLE"
+    | "VALIDATING_APK"
+    | "SUCCEEDED"
+    | "FAILED"
+    | string;
+  logs: string;
+  errorSummary: string;
+  parsedErrors?: StudioParsedBuildError[];
+  createdAtEpochMs: number;
+  durationMs: number;
+  artifact: StudioBuildArtifact | null;
+}
+
+export interface StudioRepairAttempt {
+  attempt: number;
+  providerId?: string;
+  modelId?: string;
+  status?: string;
+  summary?: string;
+  error?: string;
+  patchedFiles?: string[];
+  snapshotId?: string;
+  rebuildJobId?: string;
+  rebuildStatus?: string;
+}
+
+export interface StudioTeamRoleTrace {
+  roleId: string;
+  roleLabel: string;
+  providerId: string;
+  modelId: string;
+  status: string;
+  latencyMs: number;
+  summary?: string;
+  filesProduced?: string[];
+  filesPatched?: string[];
+  notes?: string[];
+}
+
+export interface StudioTeamStreamProgress {
+  stage: string;
+  mode: string;
+  activeRole: string | null;
+  message: string;
+  roles: StudioTeamRoleTrace[];
+}
+
+export interface StudioTeamSession {
+  sessionId: string;
+  prompt: string;
+  mode: string;
+  roles: StudioTeamRoleTrace[];
+  validationValid: boolean;
+  validationErrors: string[];
+  validationWarnings: string[];
+  changelog: string[];
+  createdAtEpochMs: number;
+}
+
+export interface StudioBuildHistoryEntry {
+  jobId: string;
+  buildType: string;
+  status: string;
+  appName: string;
+  packageName: string;
+  versionName: string;
+  versionCode: number;
+  durationMs: number;
+  errorSummary: string;
+  parsedErrors: StudioParsedBuildError[];
+  artifact: StudioBuildArtifact | null;
+  repairAttempts: StudioRepairAttempt[];
+  recordedAtEpochMs: number;
+}
+
+export interface StudioProjectSummary {
+  projectId: string;
+  userId: string;
+  name: string;
+  packageName: string;
+  description: string;
+  compileSdk: number;
+  minSdk: number;
+  targetSdk: number;
+  kotlinVersion: string;
+  agpVersion: string;
+  gradleVersion: string;
+  versionName: string;
+  versionCode: number;
+  fileCount: number;
+  snapshotCount: number;
+  latestBuildStatus: string | null;
+  latestArtifact: StudioBuildArtifact | null;
+  createdAtEpochMs: number;
+  updatedAtEpochMs: number;
+}
+
+export interface StudioProject {
+  projectId: string;
+  userId: string;
+  name: string;
+  packageName: string;
+  description: string;
+  compileSdk: number;
+  minSdk: number;
+  targetSdk: number;
+  kotlinVersion: string;
+  agpVersion: string;
+  gradleVersion: string;
+  versionName: string;
+  versionCode: number;
+  architecturePlan: Record<string, unknown> | null;
+  files: StudioProjectFile[];
+  snapshots: StudioProjectSnapshot[];
+  buildHistory: StudioBuildHistoryEntry[];
+  teamLog: StudioTeamSession[];
+  createdAtEpochMs: number;
+  updatedAtEpochMs: number;
+}
+
+export interface BuildWorkerCapabilities {
+  apkBuildReady: boolean;
+  androidSdkFound: boolean;
+  sdkRoot: string;
+  gradleBin: string;
+  gradleAvailable: boolean;
+  javaAvailable: boolean;
+  apksignerFound: boolean;
+  gradleOffline: boolean;
+  maxConcurrentBuilds: number;
+  buildTimeoutMs: number;
+  advisoryMessage: string;
+}
+

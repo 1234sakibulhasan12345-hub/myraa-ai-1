@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { parseGradleErrors } from "./appBuilder/MyraaGradleErrorParser.mjs";
 import {
   BuildValidationError,
   inspectBuildFiles,
@@ -111,9 +113,31 @@ function runSubprocess({ command, args, cwd, env, timeoutMs, onLog }) {
   });
 }
 
+function resolveDefaultSdkRoot(options, env) {
+  if (options.androidSdkRoot) return options.androidSdkRoot;
+  if (env.ANDROID_SDK_ROOT) return env.ANDROID_SDK_ROOT;
+  if (env.ANDROID_HOME) return env.ANDROID_HOME;
+  if (fsSync.existsSync("/opt/android/sdk")) return "/opt/android/sdk";
+  if (fsSync.existsSync("/opt/android-sdk")) return "/opt/android-sdk";
+  return "/opt/android/sdk";
+}
+
+function isBinaryAvailable(binName, pathEnv = process.env.PATH || "") {
+  if (!binName) return false;
+  if (binName.includes(path.sep)) {
+    return fsSync.existsSync(binName);
+  }
+  const dirs = String(pathEnv).split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    const candidate = path.join(dir, binName);
+    if (fsSync.existsSync(candidate)) return true;
+  }
+  return false;
+}
+
 export function createBuildQueueManager(options = {}) {
   const env = options.env || process.env;
-  const sdkRoot = options.androidSdkRoot || env.ANDROID_SDK_ROOT || "/opt/android/sdk";
+  const sdkRoot = resolveDefaultSdkRoot(options, env);
   const gradleBin = options.gradleBin || env.GRADLE_BIN || "gradle";
   const apksignerBin =
     options.apksignerBin ||
@@ -137,6 +161,7 @@ export function createBuildQueueManager(options = {}) {
     packageName,
     versionName = "1.0.0",
     versionCode = 1,
+    runUnitTests = false,
     files
   }) {
     const normalizedBuildType = String(buildType || "DEBUG").toUpperCase();
@@ -168,9 +193,11 @@ export function createBuildQueueManager(options = {}) {
       packageName,
       versionName,
       versionCode: Number(versionCode),
+      runUnitTests: Boolean(runUnitTests),
       status: "QUEUED",
       logs: [`[${new Date(now).toISOString()}] Job ${jobId} queued (${normalizedBuildType}).`],
       errorSummary: "",
+      parsedErrors: [],
       createdAtEpochMs: now,
       startedAtEpochMs: null,
       finishedAtEpochMs: null,
@@ -237,6 +264,9 @@ export function createBuildQueueManager(options = {}) {
       job.status = "RUNNING_GRADLE";
       const gradleTask = job.buildType === "RELEASE" ? ":app:assembleRelease" : ":app:assembleDebug";
       const gradleArgs = ["--no-daemon", "--console=plain", gradleTask];
+      if (job.runUnitTests && job.buildType === "DEBUG") {
+        gradleArgs.push(":app:testDebugUnitTest");
+      }
       if (gradleOffline) {
         gradleArgs.unshift("--offline");
       }
@@ -324,6 +354,7 @@ export function createBuildQueueManager(options = {}) {
       job.status = "FAILED";
       job.errorSummary = err.message || "Unknown build failure.";
       appendBoundedLog(job, `BUILD FAILED: ${job.errorSummary}`);
+      job.parsedErrors = parseGradleErrors(job.logs.join("\n"));
     } finally {
       delete job._sanitizedFiles;
       await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
@@ -344,6 +375,40 @@ export function createBuildQueueManager(options = {}) {
     };
   }
 
+  function listJobsForUser(userId, projectId = "") {
+    const out = [];
+    for (const job of jobs.values()) {
+      if (job.userId !== userId) continue;
+      if (projectId && job.projectId !== projectId) continue;
+      out.push(serializeJob(job));
+    }
+    return out.sort((a, b) => b.createdAtEpochMs - a.createdAtEpochMs);
+  }
+
+  function getCapabilities() {
+    const pathEnv = env.PATH || process.env.PATH || "";
+    const sdkFound = fsSync.existsSync(sdkRoot);
+    const gradleAvailable = isBinaryAvailable(gradleBin, pathEnv);
+    const javaAvailable = Boolean(env.JAVA_HOME && fsSync.existsSync(env.JAVA_HOME)) || isBinaryAvailable("java", pathEnv);
+    const apksignerFound = fsSync.existsSync(apksignerBin);
+    const apkBuildReady = sdkFound && gradleAvailable && javaAvailable;
+    return {
+      apkBuildReady,
+      androidSdkFound: sdkFound,
+      sdkRoot,
+      gradleBin,
+      gradleAvailable,
+      javaAvailable,
+      apksignerFound,
+      gradleOffline,
+      maxConcurrentBuilds,
+      buildTimeoutMs,
+      advisoryMessage: apkBuildReady
+        ? "Android SDK, JDK, and Gradle worker are ready for real APK compilation."
+        : "This backend host is running without Android SDK / Gradle installed (standard Render Node free tier). Deploy backend/Dockerfile as a Docker build worker to compile APKs."
+    };
+  }
+
   function serializeJob(job) {
     return {
       jobId: job.jobId,
@@ -357,6 +422,7 @@ export function createBuildQueueManager(options = {}) {
       status: job.status,
       logs: job.logs.join("\n"),
       errorSummary: job.errorSummary,
+      parsedErrors: Array.isArray(job.parsedErrors) ? job.parsedErrors : [],
       createdAtEpochMs: job.createdAtEpochMs,
       durationMs: job.durationMs,
       artifact: job.artifact
@@ -378,6 +444,8 @@ export function createBuildQueueManager(options = {}) {
   return {
     enqueueBuild,
     getJob,
+    listJobsForUser,
+    getCapabilities,
     getArtifactForDownload
   };
 }

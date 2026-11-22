@@ -53,3 +53,8 @@ npm test
   3. Paste your Firebase Service Account JSON (`gen-lang-client-0645829429`) into the prompted `FIREBASE_SERVICE_ACCOUNT_JSON` secret (`MYRAA_KEY_VAULT_SECRET` is auto-generated).
   4. After Render shows **Live**, copy the `https://...onrender.com` URL and paste it into **MYRAA → Backend & API Settings → Remote Backend Server URL** (tap **Save Backend URL** → **Test Connection**).
 
+## Separate Docker Build Worker Deployment (Render Blueprint — `render.worker.yaml`)
+- Because Render's `runtime: node` free service lacks JDK 21, Android SDK, and Gradle (and has 512 MB RAM), real remote APK compilation (`POST /v1/builds`) must run on a dedicated Docker web service using `backend/Dockerfile`.
+- Use `render.worker.yaml` (`runtime: docker`, `rootDir: backend`, `dockerfilePath: ./Dockerfile`, `plan: standard`) to deploy `myraa-apk-build-worker` without altering `myraa-super-brain-backend`.
+- Required environment variables are pre-declared in `render.worker.yaml` (`ANDROID_SDK_ROOT=/opt/android-sdk`, `ANDROID_HOME=/opt/android-sdk`, `GRADLE_BIN=/opt/gradle/gradle-9.3.1/bin/gradle`, `APKSIGNER_BIN=/opt/android-sdk/build-tools/36.0.0/apksigner`, `ARTIFACT_DIR=/tmp/myraa-artifacts`, `BUILD_TIMEOUT_MS=240000`, `MAX_CONCURRENT_BUILDS=2`, `FIREBASE_PROJECT_ID`, `MYRAA_KEY_VAULT_SECRET`, and `FIREBASE_SERVICE_ACCOUNT_JSON`).
+

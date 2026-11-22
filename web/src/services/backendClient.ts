@@ -5,10 +5,18 @@ import type {
   BackendHealthInfo,
   BrainLanguage,
   BrainMode,
+  BuildWorkerCapabilities,
   ModelRegistryEntry,
   ProviderKeySummaryItem,
   ProviderStatusItem,
   RoutingPolicy,
+  StudioBuildJob,
+  StudioProject,
+  StudioProjectSnapshot,
+  StudioProjectSummary,
+  StudioRepairAttempt,
+  StudioTeamSession,
+  StudioTeamStreamProgress,
   SuperBrainActivity,
   SuperBrainDiagnosticsReport,
   SuperBrainPhaseEvent,
@@ -787,6 +795,530 @@ export class MyraaBackendClient {
       fallbackUsed: Boolean(finalMeta.fallbackUsed),
       fallbackFromProviderId: finalMeta.fallbackFromProviderId || null,
       activity: finalMeta.activity || latestActivity
+    };
+  }
+
+  // === MYRAA AI STUDIO: MULTI-AI ANDROID APP BUILDER METHODS ===
+  async fetchBuildCapabilities(baseUrl: string): Promise<BuildWorkerCapabilities> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/builds/capabilities`,
+      (bearer, appCheck) => ({
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        }
+      })
+    );
+    return this.parseJsonOrThrow<BuildWorkerCapabilities>(
+      response,
+      "Failed to check Android APK build worker capabilities",
+      tokenRefreshedOnRetry
+    );
+  }
+
+  async listStudioProjects(baseUrl: string): Promise<StudioProjectSummary[]> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects`,
+      (bearer, appCheck) => ({
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        }
+      })
+    );
+    const res = await this.parseJsonOrThrow<{ projects: StudioProjectSummary[] }>(
+      response,
+      "Failed to list Android Studio projects",
+      tokenRefreshedOnRetry
+    );
+    return res.projects || [];
+  }
+
+  async createStudioProject(
+    baseUrl: string,
+    payload: {
+      name: string;
+      packageName?: string;
+      description?: string;
+      compileSdk?: number;
+      minSdk?: number;
+      targetSdk?: number;
+      kotlinVersion?: string;
+      agpVersion?: string;
+      versionName?: string;
+      versionCode?: number;
+    }
+  ): Promise<StudioProject> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: JSON.stringify(payload)
+      })
+    );
+    const res = await this.parseJsonOrThrow<{ project: StudioProject }>(
+      response,
+      "Failed to create Android Studio project",
+      tokenRefreshedOnRetry
+    );
+    return res.project;
+  }
+
+  async getStudioProject(baseUrl: string, projectId: string): Promise<StudioProject> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}`,
+      (bearer, appCheck) => ({
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        }
+      })
+    );
+    const res = await this.parseJsonOrThrow<{ project: StudioProject }>(
+      response,
+      "Failed to load Android Studio project",
+      tokenRefreshedOnRetry
+    );
+    return res.project;
+  }
+
+  async updateStudioProject(
+    baseUrl: string,
+    projectId: string,
+    patch: Partial<{
+      name: string;
+      packageName: string;
+      description: string;
+      compileSdk: number;
+      minSdk: number;
+      targetSdk: number;
+      kotlinVersion: string;
+      versionName: string;
+      versionCode: number;
+    }>
+  ): Promise<StudioProject> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}`,
+      (bearer, appCheck) => ({
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: JSON.stringify(patch)
+      })
+    );
+    const res = await this.parseJsonOrThrow<{ project: StudioProject }>(
+      response,
+      "Failed to update project settings",
+      tokenRefreshedOnRetry
+    );
+    return res.project;
+  }
+
+  async upsertStudioFile(
+    baseUrl: string,
+    projectId: string,
+    filePath: string,
+    content: string
+  ): Promise<StudioProject> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}/files`,
+      (bearer, appCheck) => ({
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: JSON.stringify({ path: filePath, content, updatedBy: "user" })
+      })
+    );
+    const res = await this.parseJsonOrThrow<{ project: StudioProject }>(
+      response,
+      "Failed to save file in workspace",
+      tokenRefreshedOnRetry
+    );
+    return res.project;
+  }
+
+  async deleteStudioFile(
+    baseUrl: string,
+    projectId: string,
+    filePath: string
+  ): Promise<StudioProject> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}/files`,
+      (bearer, appCheck) => ({
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: JSON.stringify({ path: filePath })
+      })
+    );
+    const res = await this.parseJsonOrThrow<{ project: StudioProject }>(
+      response,
+      "Failed to delete file from workspace",
+      tokenRefreshedOnRetry
+    );
+    return res.project;
+  }
+
+  async validateStudioProject(
+    baseUrl: string,
+    projectId: string
+  ): Promise<{ valid: boolean; errors: string[]; warnings: string[] }> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}/validate`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: "{}"
+      })
+    );
+    return this.parseJsonOrThrow<{ valid: boolean; errors: string[]; warnings: string[] }>(
+      response,
+      "Static project validation failed",
+      tokenRefreshedOnRetry
+    );
+  }
+
+  async createStudioSnapshot(
+    baseUrl: string,
+    projectId: string,
+    summary: string
+  ): Promise<{ project: StudioProject; snapshot: StudioProjectSnapshot }> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}/snapshots`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: JSON.stringify({ summary })
+      })
+    );
+    return this.parseJsonOrThrow<{ project: StudioProject; snapshot: StudioProjectSnapshot }>(
+      response,
+      "Failed to save version snapshot",
+      tokenRefreshedOnRetry
+    );
+  }
+
+  async restoreStudioSnapshot(
+    baseUrl: string,
+    projectId: string,
+    snapshotId: string
+  ): Promise<{ project: StudioProject; snapshot: StudioProjectSnapshot }> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}/snapshots/${encodeURIComponent(snapshotId)}/restore`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: "{}"
+      })
+    );
+    return this.parseJsonOrThrow<{ project: StudioProject; snapshot: StudioProjectSnapshot }>(
+      response,
+      "Failed to restore version snapshot",
+      tokenRefreshedOnRetry
+    );
+  }
+
+  async streamStudioGenerate(
+    baseUrl: string,
+    projectId: string,
+    payload: {
+      prompt: string;
+      mode?: "AUTO" | "CREATE" | "MODIFY";
+      signal?: AbortSignal;
+      onProgress?: (progress: StudioTeamStreamProgress) => void;
+    }
+  ): Promise<{
+    project: StudioProject;
+    snapshot: StudioProjectSnapshot;
+    integrationReport: {
+      valid: boolean;
+      errors: string[];
+      warnings: string[];
+      changelog: string[];
+    };
+    teamSession: StudioTeamSession;
+  }> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}/stream`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        signal: payload.signal,
+        body: JSON.stringify({
+          prompt: payload.prompt,
+          mode: payload.mode || "AUTO"
+        })
+      })
+    );
+
+    if (!response.ok) {
+      await this.parseJsonOrThrow(response, "Multi-AI App generation failed", tokenRefreshedOnRetry);
+    }
+
+    if (!response.body) {
+      throw new BackendApiError(
+        "Streaming response unavailable in browser.",
+        502,
+        "PROVIDER_UNAVAILABLE",
+        "PROVIDER_UNAVAILABLE"
+      );
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResult: {
+      project: StudioProject;
+      snapshot: StudioProjectSnapshot;
+      integrationReport: {
+        valid: boolean;
+        errors: string[];
+        warnings: string[];
+        changelog: string[];
+      };
+      teamSession: StudioTeamSession;
+    } | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
+        const jsonPart = line.slice(5).trim();
+        if (!jsonPart) continue;
+        try {
+          const parsed = JSON.parse(jsonPart) as {
+            progress?: StudioTeamStreamProgress;
+            done?: boolean;
+            result?: typeof finalResult;
+            error?: string;
+            errorCode?: string;
+            errorCategory?: string;
+            httpStatus?: number;
+          };
+          if (parsed.progress) {
+            payload.onProgress?.(parsed.progress);
+          }
+          if (parsed.error) {
+            const category = classifyBackendErrorCategory(
+              parsed.httpStatus || 502,
+              parsed.errorCode,
+              parsed.errorCategory,
+              parsed.error
+            );
+            throw new BackendApiError(
+              parsed.error,
+              parsed.httpStatus || 502,
+              parsed.errorCode || category,
+              category
+            );
+          }
+          if (parsed.done && parsed.result) {
+            finalResult = parsed.result;
+          }
+        } catch (err) {
+          if (err instanceof BackendApiError) throw err;
+        }
+      }
+    }
+
+    if (!finalResult) {
+      throw new BackendApiError(
+        "App generation stream ended before completing integration.",
+        502,
+        "PROVIDER_UNAVAILABLE",
+        "PROVIDER_UNAVAILABLE"
+      );
+    }
+    return finalResult;
+  }
+
+  async startStudioBuild(
+    baseUrl: string,
+    projectId: string,
+    options?: { buildType?: "DEBUG" | "RELEASE"; runUnitTests?: boolean }
+  ): Promise<StudioBuildJob> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}/build`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: JSON.stringify({
+          buildType: options?.buildType || "DEBUG",
+          runUnitTests: Boolean(options?.runUnitTests)
+        })
+      })
+    );
+    const res = await this.parseJsonOrThrow<{ job: StudioBuildJob }>(
+      response,
+      "Failed to dispatch Gradle APK build",
+      tokenRefreshedOnRetry
+    );
+    return res.job;
+  }
+
+  async pollBuildJob(baseUrl: string, jobId: string): Promise<StudioBuildJob> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/builds/${encodeURIComponent(jobId)}`,
+      (bearer, appCheck) => ({
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        }
+      })
+    );
+    return this.parseJsonOrThrow<StudioBuildJob>(
+      response,
+      "Failed to fetch build job status",
+      tokenRefreshedOnRetry
+    );
+  }
+
+  async syncStudioBuildResult(
+    baseUrl: string,
+    projectId: string,
+    jobId: string
+  ): Promise<{ project: StudioProject; job: StudioBuildJob }> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}/builds/${encodeURIComponent(jobId)}/sync`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: "{}"
+      })
+    );
+    return this.parseJsonOrThrow<{ project: StudioProject; job: StudioBuildJob }>(
+      response,
+      "Failed to sync build history",
+      tokenRefreshedOnRetry
+    );
+  }
+
+  async buildAndRepairStudioProject(
+    baseUrl: string,
+    projectId: string,
+    options?: {
+      buildType?: "DEBUG" | "RELEASE";
+      maxRepairAttempts?: number;
+      runUnitTests?: boolean;
+    }
+  ): Promise<{
+    project: StudioProject;
+    finalJob: StudioBuildJob;
+    repairAttempts: StudioRepairAttempt[];
+  }> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/studio/projects/${encodeURIComponent(projectId)}/build-and-repair`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: JSON.stringify({
+          buildType: options?.buildType || "DEBUG",
+          maxRepairAttempts: options?.maxRepairAttempts ?? 2,
+          runUnitTests: Boolean(options?.runUnitTests)
+        })
+      })
+    );
+    return this.parseJsonOrThrow<{
+      project: StudioProject;
+      finalJob: StudioBuildJob;
+      repairAttempts: StudioRepairAttempt[];
+    }>(response, "Auto-build & repair failed", tokenRefreshedOnRetry);
+  }
+
+  async downloadBinaryWithAuth(
+    baseUrl: string,
+    relativePath: string,
+    fallbackFileName: string
+  ): Promise<{ blob: Blob; fileName: string; sha256Header: string }> {
+    const clean = this.assertValidUrl(baseUrl);
+    const cleanPath = relativePath.startsWith("/") ? relativePath : `/${relativePath}`;
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}${cleanPath}`,
+      (bearer, appCheck) => ({
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        }
+      })
+    );
+    if (!response.ok) {
+      await this.parseJsonOrThrow(response, "Failed to download artifact", tokenRefreshedOnRetry);
+    }
+    const blob = await response.blob();
+    const disp = response.headers.get("content-disposition") || "";
+    const fnMatch = disp.match(/filename="?([^"]+)"?/i);
+    const sha = response.headers.get("x-artifact-sha256") || "";
+    return {
+      blob,
+      fileName: fnMatch?.[1] || fallbackFileName,
+      sha256Header: sha
     };
   }
 }
