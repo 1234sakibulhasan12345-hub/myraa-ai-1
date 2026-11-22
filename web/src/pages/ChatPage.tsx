@@ -10,7 +10,14 @@ import {
 } from "lucide-react";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
 import { NeuralOrb } from "../components/NeuralOrb";
-import type { BrainLanguage, ChatMessage, ProviderStatusItem } from "../types/myraa";
+import { SuperBrainActivityPanel } from "../components/SuperBrainActivityPanel";
+import type {
+  BrainLanguage,
+  BrainMode,
+  ChatMessage,
+  ProviderStatusItem,
+  SuperBrainActivity
+} from "../types/myraa";
 
 interface ChatPageProps {
   messages: ChatMessage[];
@@ -18,10 +25,13 @@ interface ChatPageProps {
   selectedProviderId: string;
   selectedModelId: string;
   language: BrainLanguage;
+  brainMode?: BrainMode;
+  liveBrainActivity?: SuperBrainActivity | null;
   geminiWebAvailable: boolean;
   isGenerating: boolean;
   onSelectProvider: (providerId: string, modelId: string) => void;
   onSelectLanguage: (lang: BrainLanguage) => void;
+  onSelectBrainMode?: (mode: BrainMode) => void;
   onSendPrompt: (prompt: string) => void;
   onRegenerateLast: () => void;
   onStopGeneration: () => void;
@@ -43,10 +53,13 @@ export function ChatPage({
   selectedProviderId,
   selectedModelId,
   language,
+  brainMode = "AUTO",
+  liveBrainActivity = null,
   geminiWebAvailable,
   isGenerating,
   onSelectProvider,
   onSelectLanguage,
+  onSelectBrainMode,
   onSendPrompt,
   onRegenerateLast,
   onStopGeneration,
@@ -58,7 +71,7 @@ export function ChatPage({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView?.({ behavior: "smooth" });
-  }, [messages.length, isGenerating]);
+  }, [messages.length, isGenerating, liveBrainActivity?.status]);
 
   const activeProvider = providers.find((p) => p.providerId === selectedProviderId);
   const availableModels =
@@ -109,10 +122,38 @@ export function ChatPage({
         }}
       >
         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+          <div
+            role="group"
+            aria-label="MYRAA Brain Mode"
+            style={{ display: "inline-flex", gap: "4px", padding: "3px", borderRadius: "10px", background: "rgba(6, 7, 20, 0.72)", border: "1px solid var(--border-subtle)" }}
+          >
+            {(
+              [
+                { id: "AUTO", label: "Auto Mode" },
+                { id: "SINGLE", label: "Single AI" },
+                { id: "MULTI", label: "Multi-AI" }
+              ] as Array<{ id: BrainMode; label: string }>
+            ).map((opt) => {
+              const active = brainMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  className={`btn ${active ? "btn-primary" : ""}`}
+                  style={{ minHeight: "32px", padding: "4px 10px", fontSize: "0.78rem", borderRadius: "8px" }}
+                  onClick={() => onSelectBrainMode?.(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
           <select
             aria-label="Select AI Provider"
             className="select-control"
-            style={{ width: "auto", minWidth: "175px", padding: "7px 10px" }}
+            style={{ width: "auto", minWidth: "165px", padding: "7px 10px" }}
             value={selectedProviderId}
             onChange={(e) => {
               const pid = e.target.value;
@@ -137,7 +178,7 @@ export function ChatPage({
           <select
             aria-label="Select AI Model"
             className="select-control"
-            style={{ width: "auto", minWidth: "180px", padding: "7px 10px" }}
+            style={{ width: "auto", minWidth: "170px", padding: "7px 10px" }}
             value={selectedModelId}
             onChange={(e) => onSelectProvider(selectedProviderId, e.target.value)}
           >
@@ -151,7 +192,7 @@ export function ChatPage({
           <select
             aria-label="Response Language"
             className="select-control"
-            style={{ width: "auto", minWidth: "140px", padding: "7px 10px" }}
+            style={{ width: "auto", minWidth: "135px", padding: "7px 10px" }}
             value={language}
             onChange={(e) => onSelectLanguage(e.target.value as BrainLanguage)}
           >
@@ -276,6 +317,10 @@ export function ChatPage({
                 )}
               </div>
 
+              {msg.role === "assistant" && msg.superBrainActivity && (
+                <SuperBrainActivityPanel activity={msg.superBrainActivity} />
+              )}
+
               {msg.error ? (
                 <div
                   role="alert"
@@ -300,6 +345,9 @@ export function ChatPage({
               )}
             </article>
           ))
+        )}
+        {isGenerating && liveBrainActivity && (
+          <SuperBrainActivityPanel activity={liveBrainActivity} defaultExpanded={true} />
         )}
         <div ref={bottomRef} />
       </div>

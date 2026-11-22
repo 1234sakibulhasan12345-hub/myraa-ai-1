@@ -221,7 +221,7 @@ class MultiAiOrchestratorTest {
             val json = """
                 {
                   "providers": [
-                    {"providerId": "groq", "freeTier": true, "connected": false, "statusCode": "RATE_LIMITED", "keySource": "USER_VAULT", "maskedKeyHint": "gsk_••••1234", "message": "HTTP 429 rate limited", "models": ["llama-3.3-70b-versatile"]},
+                    {"providerId": "groq", "freeTier": true, "connected": false, "statusCode": "RATE_LIMITED", "keySource": "USER_VAULT", "maskedKeyHint": "gsk_••••1234", "message": "HTTP 429 rate limited", "models": ["openai/gpt-oss-120b"]},
                     {"providerId": "openrouter_free", "freeTier": true, "connected": true, "statusCode": "CONNECTED_LIVE", "keySource": "USER_VAULT", "maskedKeyHint": "sk-o••••8888", "message": "Live", "models": ["openrouter/free", "deepseek/deepseek-chat-v3:free", "openai/gpt-4.1"]},
                     {"providerId": "mistral", "freeTier": true, "connected": false, "statusCode": "MISSING_API_KEY", "keySource": "NONE", "maskedKeyHint": "", "message": "Missing MISTRAL_API_KEY", "models": ["mistral-small-latest"]},
                     {"providerId": "cohere", "freeTier": true, "connected": false, "statusCode": "QUOTA_EXPIRED", "keySource": "USER_VAULT", "maskedKeyHint": "coh_••••2222", "message": "Quota exhausted", "models": ["command-a-03-2025"]},

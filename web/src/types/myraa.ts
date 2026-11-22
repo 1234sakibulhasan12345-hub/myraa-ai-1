@@ -13,6 +13,25 @@ export type NavPageId =
 export type BrainLanguage = "AUTO" | "EN" | "BN" | "BN_EN" | "HI" | "HINGLISH";
 export type FirestoreLanguage = "AUTO" | "EN" | "BN" | "BN_EN";
 export type RoutingPolicy = "AUTO_BALANCED" | "QUALITY_DEFAULT" | "ULTRA_FAST";
+export type BrainMode = "AUTO" | "SINGLE" | "MULTI";
+
+export type BrainActivityStatus =
+  | "Idle"
+  | "Analyzing"
+  | "Routing"
+  | "Consulting AI"
+  | "Reviewing"
+  | "Synthesizing"
+  | "Completed"
+  | "Failed";
+
+export type SuperBrainDiagnosticState =
+  | "CONFIGURED"
+  | "CONNECTED"
+  | "WORKING"
+  | "DEGRADED"
+  | "FAILED"
+  | "NOT CONFIGURED";
 
 export type BackendErrorCategory =
   | "INVALID_API_KEY"
@@ -25,6 +44,131 @@ export type BackendErrorCategory =
   | "QUOTA_EXPIRED"
   | "NONE"
   | "MISSING_API_KEY";
+
+export interface SuperBrainActivity {
+  requestId: string;
+  status: BrainActivityStatus;
+  modeUsed: BrainMode;
+  taskClassification?: {
+    taskType: string;
+    taskLabel: string;
+    complexity: "LOW" | "MEDIUM" | "HIGH" | string;
+    requiresVision?: boolean;
+    requiresSecurityReview?: boolean;
+    summary: string;
+  };
+  routingDecision?: {
+    policy: string;
+    reason: string;
+    candidateCount: number;
+    multiAiEligible: boolean;
+  } | null;
+  selectedModel?: {
+    providerId: string;
+    providerName: string;
+    modelId: string;
+    role: string;
+  } | null;
+  specialists: Array<{
+    providerId: string;
+    providerName: string;
+    modelId: string;
+    role: string;
+    task: string;
+    status: "SUCCESS" | "FAILED" | string;
+    latencyMs: number;
+    fallbackUsed: boolean;
+    errorMessage?: string;
+  }>;
+  crossReview: {
+    completed: boolean;
+    reviewerProviderId: string;
+    reviewerModelId: string;
+    disagreementDetected: boolean;
+    reviewSummary: string;
+  };
+  fallbackStatus: {
+    triggered: boolean;
+    reason: string;
+    attempts: Array<{
+      fromProviderId: string;
+      toProviderId: string;
+      reason: string;
+    }>;
+  };
+  collaborationSummary: {
+    modelsConsulted: string[];
+    specialistTasksPerformed: string[];
+    reviewCompleted: boolean;
+    disagreementDetected: boolean;
+    totalLatencyMs: number;
+    deduplicated: boolean;
+  };
+}
+
+export interface SuperBrainPhaseEvent {
+  status: BrainActivityStatus;
+  activity: SuperBrainActivity;
+}
+
+export interface ModelRegistryEntry {
+  key: string;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  displayName: string;
+  freeEligible: boolean;
+  freeQuotaNotes: string;
+  capabilities: {
+    chat: boolean;
+    coding: boolean;
+    reasoning: boolean;
+    vision: boolean;
+    longContext: boolean;
+  };
+  contextLimit: number;
+  speedTier: string;
+  qualityTier: string;
+  connectionStatus: SuperBrainDiagnosticState | string;
+  diagnosticState: SuperBrainDiagnosticState | string;
+  rateLimitStatus: string;
+  lastSuccessfulTestEpochMs: number | null;
+  availability: string;
+  latencyEmaMs: number | null;
+  keySource: string;
+}
+
+export interface SuperBrainDiagnosticsReport {
+  generatedAtEpochMs: number;
+  liveProbed: boolean;
+  subsystems: Array<{
+    id: string;
+    label: string;
+    status: SuperBrainDiagnosticState;
+    detail: string;
+  }>;
+  providers: Array<{
+    providerId: string;
+    displayName: string;
+    freeEligible: boolean;
+    diagnosticState: SuperBrainDiagnosticState;
+    keySource: string;
+    maskedKeyHint: string;
+    circuitState: string;
+    rateLimited: boolean;
+    latencyEmaMs: number | null;
+    lastSuccessfulTestEpochMs: number | null;
+    lastErrorCode: string;
+    lastErrorMessage: string;
+  }>;
+  summary: {
+    configuredProvidersCount: number;
+    workingProvidersCount: number;
+    availableFreeProvidersCount: number;
+    multiAiReady: boolean;
+    fallbackReady: boolean;
+  };
+}
 
 export interface ProviderStatusItem {
   providerId: string;
@@ -91,6 +235,7 @@ export interface ChatMessage {
   completionTokens?: number;
   fallbackUsed?: boolean;
   fallbackFromProviderId?: string | null;
+  superBrainActivity?: SuperBrainActivity;
   createdAtMs: number;
   error?: {
     category: BackendErrorCategory;

@@ -17,6 +17,22 @@ export class ProviderCallError extends Error {
 
 export const PROVIDER_CONFIGS = {
   // === VERIFIED FREE-TIER / FREE-ACCESS PROVIDERS ===
+  google_gemini: {
+    providerId: "google_gemini",
+    displayName: "Google Gemini (Free Tier)",
+    freeTier: true,
+    apiStyle: "gemini",
+    envKey: "GEMINI_API_KEY",
+    requiresAccountId: false,
+    accountIdEnvKey: "",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    defaultModel: "gemini-2.5-flash",
+    availableModels: [
+      "gemini-2.5-flash",
+      "gemini-2.5-pro",
+      "gemini-2.0-flash"
+    ]
+  },
   groq: {
     providerId: "groq",
     displayName: "Groq (Free Tier)",
@@ -26,12 +42,11 @@ export const PROVIDER_CONFIGS = {
     requiresAccountId: false,
     accountIdEnvKey: "",
     baseUrl: "https://api.groq.com/openai/v1",
-    defaultModel: "llama-3.3-70b-versatile",
+    defaultModel: "openai/gpt-oss-120b",
     availableModels: [
-      "llama-3.3-70b-versatile",
-      "llama-3.1-8b-instant",
       "openai/gpt-oss-120b",
-      "openai/gpt-oss-20b"
+      "openai/gpt-oss-20b",
+      "llama-3.1-8b-instant"
     ]
   },
   openrouter_free: {
@@ -434,7 +449,11 @@ export function createAiProviderRouter(options = {}) {
     return { apiKey, accountId, source, maskedHint, vaultError: null };
   }
 
-  function resolveChatEndpoint(cfg, accountId) {
+  function resolveChatEndpoint(cfg, accountId, modelId = "") {
+    if (cfg.apiStyle === "gemini") {
+      const m = encodeURIComponent(modelId || cfg.defaultModel);
+      return `${cfg.baseUrl.replace(/\/+$/, "")}/models/${m}:generateContent`;
+    }
     if (cfg.providerId === "meta_llama") {
       const base = (env.META_LLAMA_BASE_URL || cfg.baseUrl).replace(/\/+$/, "");
       return `${base}/chat/completions`;
@@ -457,6 +476,12 @@ export function createAiProviderRouter(options = {}) {
       Accept: "application/json",
       "User-Agent": "MYRAA-SuperBrain-Backend/1.0"
     };
+    if (cfg.apiStyle === "gemini") {
+      return {
+        ...common,
+        "x-goog-api-key": cleanKey
+      };
+    }
     if (cfg.apiStyle === "anthropic") {
       return {
         ...common,
@@ -476,9 +501,14 @@ export function createAiProviderRouter(options = {}) {
   }
 
   async function probeViaMinimalInference(cfg, creds, candidateModel, controller) {
-    const endpoint = resolveChatEndpoint(cfg, creds.accountId);
+    const endpoint = resolveChatEndpoint(cfg, creds.accountId, candidateModel);
     let bodyObj;
-    if (cfg.apiStyle === "anthropic") {
+    if (cfg.apiStyle === "gemini") {
+      bodyObj = {
+        contents: [{ role: "user", parts: [{ text: "ping" }] }],
+        generationConfig: { maxOutputTokens: 4 }
+      };
+    } else if (cfg.apiStyle === "anthropic") {
       bodyObj = {
         model: candidateModel,
         max_tokens: 1,
@@ -587,7 +617,9 @@ export function createAiProviderRouter(options = {}) {
     try {
       const { apiKey, accountId } = creds;
       let probeUrl;
-      if (cfg.apiStyle === "openrouter") {
+      if (cfg.apiStyle === "gemini") {
+        probeUrl = `${cfg.baseUrl.replace(/\/+$/, "")}/models`;
+      } else if (cfg.apiStyle === "openrouter") {
         // Validate the API key itself via /auth/key (public /models does not validate auth)
         probeUrl = "https://openrouter.ai/api/v1/auth/key";
       } else if (cfg.apiStyle === "cloudflare_openai") {
@@ -908,7 +940,29 @@ export function createAiProviderRouter(options = {}) {
     return statuses;
   }
 
-  async function invokeSingleProvider({ providerId, modelId, systemPrompt, prompt, jsonMode = false, userId = "" }) {
+  function normalizeHistoryMessages(history) {
+    if (!Array.isArray(history)) return [];
+    return history
+      .filter((m) => m && typeof m.content === "string" && m.content.trim().length > 0)
+      .slice(-12)
+      .map((m) => ({
+        role: m.role === "assistant" || m.role === "model" ? "assistant" : "user",
+        content: m.content.trim().slice(0, 8000)
+      }));
+  }
+
+  async function invokeSingleProvider({
+    providerId,
+    modelId,
+    systemPrompt,
+    prompt,
+    history = [],
+    jsonMode = false,
+    userId = "",
+    signal,
+    maxTokens,
+    temperature
+  }) {
     const cfg = PROVIDER_CONFIGS[providerId];
     if (!cfg) {
       throw new ProviderCallError(`Unknown external provider '${providerId}'.`, 400, "UNKNOWN_PROVIDER", "CONFIGURATION_ERROR");
@@ -927,11 +981,66 @@ export function createAiProviderRouter(options = {}) {
       );
     }
 
-    const chosenModel = (modelId && modelId.trim()) || cfg.defaultModel;
+    const requestedModel = (modelId && modelId.trim()) || cfg.defaultModel;
+    const chosenModel =
+      providerId === "groq" && requestedModel === "llama-3.3-70b-versatile"
+        ? cfg.defaultModel
+        : requestedModel;
     const startedAt = Date.now();
     const sysText = systemPrompt || "You are MYRAA AI SUPER BRAIN engineering agent.";
+    const cleanHistory = normalizeHistoryMessages(history);
 
     try {
+      if (cfg.apiStyle === "gemini") {
+        const contents = [
+          ...cleanHistory.map((m) => ({
+            role: m.role === "assistant" ? "model" : "user",
+            parts: [{ text: m.content }]
+          })),
+          { role: "user", parts: [{ text: prompt }] }
+        ];
+        const generationConfig = {};
+        if (typeof maxTokens === "number" && maxTokens > 0) generationConfig.maxOutputTokens = maxTokens;
+        if (typeof temperature === "number") generationConfig.temperature = temperature;
+        if (jsonMode) generationConfig.responseMimeType = "application/json";
+
+        const resp = await fetchImpl(resolveChatEndpoint(cfg, creds.accountId, chosenModel), {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...buildAuthHeaders(cfg, creds.apiKey)
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: sysText }] },
+            contents,
+            generationConfig
+          }),
+          signal
+        });
+        const raw = await resp.text().catch(() => "");
+        const details = extractErrorDetails(raw);
+        if (!resp.ok) {
+          const classified = classifyUpstreamFailure(resp.status, details.message, null, {
+            rawBody: details.rawBody,
+            providerId
+          });
+          throw new ProviderCallError(classified.message, classified.httpStatus, classified.statusCode, classified.errorCategory);
+        }
+        const json = details.parsed;
+        const parts = Array.isArray(json?.candidates?.[0]?.content?.parts)
+          ? json.candidates[0].content.parts
+          : [];
+        const text = parts.map((p) => (typeof p?.text === "string" ? p.text : "")).join("").trim();
+        return {
+          providerId,
+          modelId: chosenModel,
+          text,
+          promptTokens: Number(json?.usageMetadata?.promptTokenCount || 0),
+          completionTokens: Number(json?.usageMetadata?.candidatesTokenCount || 0),
+          latencyMs: Math.max(1, Date.now() - startedAt)
+        };
+      }
+
       if (cfg.apiStyle === "anthropic") {
         const resp = await fetchImpl("https://api.anthropic.com/v1/messages", {
           method: "POST",
@@ -941,10 +1050,12 @@ export function createAiProviderRouter(options = {}) {
           },
           body: JSON.stringify({
             model: chosenModel,
-            max_tokens: 4096,
+            max_tokens: typeof maxTokens === "number" && maxTokens > 0 ? maxTokens : 4096,
+            ...(typeof temperature === "number" ? { temperature } : {}),
             system: sysText,
-            messages: [{ role: "user", content: prompt }]
-          })
+            messages: [...cleanHistory, { role: "user", content: prompt }]
+          }),
+          signal
         });
         const raw = await resp.text().catch(() => "");
         const details = extractErrorDetails(raw);
@@ -970,19 +1081,24 @@ export function createAiProviderRouter(options = {}) {
       }
 
       if (cfg.apiStyle === "cohere_v2") {
+        const cohereBody = {
+          model: chosenModel,
+          messages: [
+            { role: "system", content: sysText },
+            ...cleanHistory,
+            { role: "user", content: prompt }
+          ]
+        };
+        if (typeof maxTokens === "number" && maxTokens > 0) cohereBody.max_tokens = maxTokens;
+        if (typeof temperature === "number") cohereBody.temperature = temperature;
         const resp = await fetchImpl(resolveChatEndpoint(cfg, creds.accountId), {
           method: "POST",
           headers: {
             "content-type": "application/json",
             ...buildAuthHeaders(cfg, creds.apiKey)
           },
-          body: JSON.stringify({
-            model: chosenModel,
-            messages: [
-              { role: "system", content: sysText },
-              { role: "user", content: prompt }
-            ]
-          })
+          body: JSON.stringify(cohereBody),
+          signal
         });
         const raw = await resp.text().catch(() => "");
         const details = extractErrorDetails(raw);
@@ -1017,9 +1133,12 @@ export function createAiProviderRouter(options = {}) {
         model: chosenModel,
         messages: [
           { role: "system", content: sysText },
+          ...cleanHistory,
           { role: "user", content: prompt }
         ]
       };
+      if (typeof maxTokens === "number" && maxTokens > 0) body.max_tokens = maxTokens;
+      if (typeof temperature === "number") body.temperature = temperature;
       if (jsonMode && (providerId === "openai_gpt" || providerId === "groq" || providerId === "mistral")) {
         body.response_format = { type: "json_object" };
       }
@@ -1030,7 +1149,8 @@ export function createAiProviderRouter(options = {}) {
           "content-type": "application/json",
           ...buildAuthHeaders(cfg, creds.apiKey)
         },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        signal
       });
       const raw = await resp.text().catch(() => "");
       const details = extractErrorDetails(raw);
@@ -1065,12 +1185,27 @@ export function createAiProviderRouter(options = {}) {
     modelId,
     systemPrompt,
     prompt,
+    history = [],
     jsonMode = false,
     userId = "",
-    allowFallback = false
+    allowFallback = false,
+    signal,
+    maxTokens,
+    temperature
   }) {
     try {
-      return await invokeSingleProvider({ providerId, modelId, systemPrompt, prompt, jsonMode, userId });
+      return await invokeSingleProvider({
+        providerId,
+        modelId,
+        systemPrompt,
+        prompt,
+        history,
+        jsonMode,
+        userId,
+        signal,
+        maxTokens,
+        temperature
+      });
     } catch (primaryErr) {
       const canFallback =
         allowFallback &&
@@ -1095,8 +1230,12 @@ export function createAiProviderRouter(options = {}) {
             modelId: candidate.defaultModel,
             systemPrompt,
             prompt,
+            history,
             jsonMode,
-            userId
+            userId,
+            signal,
+            maxTokens,
+            temperature
           });
           return {
             ...fallbackRes,
@@ -1118,6 +1257,9 @@ export function createAiProviderRouter(options = {}) {
     probeSingleProvider,
     probeCandidateCredentials,
     generateText,
-    keyVault
+    invokeSingleProvider,
+    resolveCredentials,
+    keyVault,
+    providerConfigs: PROVIDER_CONFIGS
   };
 }

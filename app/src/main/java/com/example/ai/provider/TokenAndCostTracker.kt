@@ -10,10 +10,9 @@ data class ModelPricingMicros(
 object TokenAndCostTracker {
 
     private val zeroCostFreeModels: Set<String> = setOf(
-        "llama-3.3-70b-versatile",
-        "llama-3.1-8b-instant",
         "openai/gpt-oss-120b",
         "openai/gpt-oss-20b",
+        "llama-3.1-8b-instant",
         "openrouter/free",
         "meta-llama/llama-3.3-70b-instruct:free",
         "qwen/qwen3-coder:free",

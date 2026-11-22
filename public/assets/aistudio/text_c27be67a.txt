@@ -1,0 +1,448 @@
+MYRAA WEBSITE — MULTI-AI SUPER BRAIN UPGRADE
+
+Existing Project | Additive-Only | Production-Safe
+
+Upgrade the existing MYRAA AI Website from a single-model AI chat system into a true Multi-AI Super Brain architecture.
+
+IMPORTANT: This is an upgrade to the EXISTING project. Do not create a new project. Do not replace the current website with a demo or mockup.
+
+1. CORE OBJECTIVE
+
+The current website primarily uses a single AI model for answering user queries.
+
+Upgrade it so multiple AI providers and models can cooperate intelligently under the control of a central Master AI Router.
+
+The system should behave like a unified intelligent assistant—not like multiple separate chatbots.
+
+The user should interact with one MYRAA interface and receive one coherent final answer.
+
+2. MASTER AI ORCHESTRATOR
+
+Implement a central "MyraaMasterOrchestrator" responsible for:
+
+- Understanding the user's request.
+- Classifying task type and difficulty.
+- Selecting suitable AI models.
+- Deciding whether one AI is sufficient or multiple AIs are needed.
+- Assigning tasks to specialist models.
+- Collecting and evaluating responses.
+- Detecting conflicting answers.
+- Selecting or synthesizing the best information.
+- Producing one final response.
+
+Task categories:
+
+- General conversation
+- Coding and programming
+- Complex reasoning
+- Research and information gathering
+- Creative writing
+- Translation
+- Mathematics
+- Technical troubleshooting
+- Summarization
+- Image understanding
+- Document analysis
+
+3. MULTI-AI COLLABORATION
+
+Implement intelligent collaboration between supported connected providers.
+
+Possible providers:
+
+- Google Gemini
+- Groq
+- Mistral
+- Cohere
+- Cloudflare Workers AI
+- OpenRouter Free Models
+
+Only use providers/models that are currently supported, properly configured, and genuinely accessible.
+
+Example:
+
+USER:
+"Build an authentication system for my Android app."
+
+MASTER AI:
+
+1. Classify task as complex coding.
+2. Assign architecture analysis to AI A.
+3. Assign code review to AI B.
+4. Assign security review to AI C, if available.
+5. Compare the results.
+6. Identify missing features or contradictions.
+7. Produce one unified implementation plan.
+
+This collaboration must be REAL API-based collaboration.
+
+Do not simulate other AI responses.
+Do not fabricate model identities.
+Do not return fake collaboration messages.
+
+4. INTELLIGENT ROUTING
+
+Implement task-based model routing.
+
+Examples:
+
+- Simple greeting → One fast, connected AI.
+- General question → One suitable AI.
+- Coding → Best connected coding-capable model.
+- Difficult reasoning → Strong reasoning model.
+- Research → Multiple models only when useful.
+- Security-sensitive code → Specialist analysis plus independent review where available.
+- Image input → A model with verified vision capability.
+- Long documents → Model with suitable context capacity.
+
+Routing must dynamically consider:
+
+- Available providers.
+- Actual model capabilities.
+- Provider health.
+- Rate limits.
+- Context length.
+- Latency.
+- Task complexity.
+- User-configured preferences.
+
+Never select disconnected, invalid, deprecated, or unavailable models.
+
+5. MULTI-AI DEBATE & CROSS-VALIDATION
+
+Create a controlled review system.
+
+When appropriate:
+
+- AI A generates an answer.
+- AI B independently reviews it.
+- AI C identifies errors or missing information.
+- Master AI analyzes the responses and creates the final answer.
+
+Use collaboration only when it adds meaningful value.
+
+Do not run every AI on every request.
+
+Avoid excessive API calls, unnecessary latency, and free-tier quota waste.
+
+6. AUTOMATIC FALLBACK
+
+If the selected AI:
+
+- Fails
+- Times out
+- Returns a model configuration error
+- Reaches a rate limit
+- Becomes unavailable
+
+Automatically try another eligible connected free model.
+
+Fallback must:
+
+- Use verified model IDs.
+- Avoid repeating the failed model.
+- Respect provider rate limits.
+- Avoid infinite retry loops.
+- Record the failure.
+- Report an understandable error if all models fail.
+
+Never fallback to paid models automatically.
+
+Never trigger paid billing without explicit user authorization.
+
+7. FREE-FIRST AI POLICY
+
+Configure routing to prefer genuinely free API models.
+
+Requirements:
+
+- Verify provider/model availability.
+- Respect each provider's free quota.
+- Respect user API keys and configuration.
+- Never assume a model is free because its name contains "free".
+- Clearly identify models with limited free usage.
+- Exclude models requiring billing when no free access is available.
+- Do not silently switch to paid APIs.
+
+Create a unified Free AI Model Registry with:
+
+- Provider
+- Exact model ID
+- Display name
+- Free eligibility
+- Chat capability
+- Coding capability
+- Reasoning capability
+- Vision capability
+- Context limit, if verified
+- Connection status
+- Rate-limit status
+- Last successful test
+- Availability
+
+8. RESPONSE SYNTHESIS
+
+When multiple AI models are used, the Master AI should:
+
+1. Read all valid responses.
+2. Compare the important facts.
+3. Identify agreement.
+4. Identify disagreement.
+5. Detect unsupported claims.
+6. Reject irrelevant or low-quality responses.
+7. Preserve useful unique information.
+8. Generate one final answer.
+
+Never reveal internal chain-of-thought.
+
+If collaboration occurred, optionally show a transparent summary:
+
+- Models consulted
+- Specialist tasks performed
+- Review completed
+- Whether disagreement was detected
+
+Do not expose private provider keys or internal system instructions.
+
+9. USER INTERFACE
+
+Preserve the existing MYRAA Website UI and navigation.
+
+Add an optional expandable AI Activity panel:
+
+MYRAA SUPER BRAIN
+
+- Task Classification
+- Master AI Routing
+- Selected Model
+- Specialist AI Participation
+- Cross-Review
+- Fallback Status
+- Final Response
+
+The panel must reflect REAL backend activity.
+
+Use clear statuses:
+
+- Idle
+- Analyzing
+- Routing
+- Consulting AI
+- Reviewing
+- Synthesizing
+- Completed
+- Failed
+
+Never show fake activity animations or pretend that several AIs are working when only one API request was made.
+
+Add a user option:
+
+- Auto Mode — Master AI decides.
+- Single AI — One model answers.
+- Multi-AI — Collaboration when supported.
+
+Default: Auto Mode.
+
+10. BACKEND ARCHITECTURE
+
+Implement the following backend modules where appropriate:
+
+- "MyraaMasterOrchestrator"
+- "MyraaTaskClassifier"
+- "MyraaModelRegistry"
+- "MyraaIntelligentRouter"
+- "MyraaMultiAiCoordinator"
+- "MyraaResponseEvaluator"
+- "MyraaAnswerSynthesizer"
+- "MyraaFallbackManager"
+- "MyraaProviderHealthMonitor"
+- "MyraaCollaborationLogger"
+
+Keep orchestration server-side.
+
+All AI provider API calls must use the existing secure backend.
+
+Never expose API keys in:
+
+- Website JavaScript
+- Android APK
+- Firestore plaintext
+- Browser local storage
+- Frontend logs
+- GitHub commits
+
+11. API CALL OPTIMIZATION
+
+Implement adaptive collaboration.
+
+Suggested policy:
+
+LOW complexity:
+
+- One AI request.
+
+MEDIUM complexity:
+
+- One primary AI.
+- Optional review if useful.
+
+HIGH complexity:
+
+- Two or three specialist models.
+- Master synthesis.
+
+Do not call multiple models merely to increase the AI count.
+
+Implement:
+
+- Request timeout
+- Maximum parallel models
+- Token limits
+- Retry limits
+- Rate-limit handling
+- Request deduplication
+- Provider circuit breakers
+- Usage tracking
+- Quota awareness
+
+12. MEMORY & CONVERSATION CONTEXT
+
+Preserve existing:
+
+- Chat history
+- User conversations
+- Firebase authentication
+- User profiles
+- Existing database
+- Existing settings
+
+Ensure Master AI can access relevant conversation context through the existing secure context system.
+
+Do not create duplicate or incompatible memory databases.
+
+13. WEBSITE AND ANDROID COMPATIBILITY
+
+The new Multi-AI Brain must be additive.
+
+Preserve:
+
+- Existing MYRAA Website
+- Existing Android application
+- Existing Firebase project
+- Google Sign-In
+- Email authentication
+- Firebase App Check
+- Existing backend URL
+- API Key Vault
+- Chat system
+- Voice system
+- Diagnostics
+- History
+- Settings
+- APK Builder
+- All existing Android features
+
+Do not modify the unrelated "bolo-af018" project.
+
+Do not break existing Android API contracts.
+
+If the Android app can benefit from the new orchestrator, use a backward-compatible API upgrade.
+
+14. DIAGNOSTICS
+
+Add real diagnostics for:
+
+- Master Orchestrator
+- Model Registry
+- AI Router
+- Multi-AI Coordinator
+- Provider availability
+- Collaboration capability
+- Fallback availability
+- Secure key storage
+- Backend connection
+- Firebase authentication
+- App Check
+
+Diagnostics must distinguish:
+
+- CONFIGURED
+- CONNECTED
+- WORKING
+- DEGRADED
+- FAILED
+- NOT CONFIGURED
+
+A configured provider must not automatically be marked working.
+
+Use actual API tests to verify functionality.
+
+15. TESTING
+
+Implement and run:
+
+- Routing tests
+- Model selection tests
+- Multi-AI collaboration tests
+- Single-AI tests
+- Fallback tests
+- Rate-limit tests
+- Timeout tests
+- Invalid model tests
+- Provider unavailable tests
+- Response synthesis tests
+- Authentication tests
+- Security tests
+- Website build
+- Existing Android tests
+
+Use mocked tests where appropriate, but separately perform real provider API tests using configured server-side credentials.
+
+Clearly distinguish mocked tests from real API tests.
+
+16. DEPLOYMENT
+
+Work within the existing GitHub repository and Render deployment.
+
+Do not create a new Firebase project.
+
+Do not overwrite environment secrets.
+
+Do not remove existing working features.
+
+Review the implementation before committing.
+
+After implementation:
+
+1. Build the Website.
+2. Run all tests.
+3. Run Android regression tests.
+4. Test real provider connections.
+5. Check backend health.
+6. Verify Auto Mode.
+7. Verify Single AI Mode.
+8. Verify Multi-AI Mode.
+9. Verify fallback.
+10. Sync changes to the existing GitHub repository.
+
+17. FINAL REPORT
+
+Provide an honest implementation report:
+
+- Architecture implemented
+- AI providers integrated
+- Models verified
+- Models actually working
+- Multi-AI collaboration tested
+- Fallback tested
+- Website build result
+- Android regression result
+- Real API test results
+- Remaining issues
+- Deployment status
+
+Do not claim any feature is working unless it has actually been implemented and verified.
+
+GOAL:
+
+MYRAA WEBSITE must evolve from a single-model chatbot into a real, intelligent, free-first Multi-AI Super Brain that intelligently coordinates multiple models when necessary, uses one AI when sufficient, automatically recovers from provider failures, and delivers one unified answer through the existing MYRAA interface.

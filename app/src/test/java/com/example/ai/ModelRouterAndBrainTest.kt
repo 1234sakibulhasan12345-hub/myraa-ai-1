@@ -317,9 +317,9 @@ class ModelRouterAndBrainTest {
                 isFreeProvider = true,
                 models = listOf(
                     AiModelDescriptor(
-                        modelId = "llama-3.3-70b-versatile",
+                        modelId = "openai/gpt-oss-120b",
                         providerId = ProviderId.GROQ,
-                        displayName = "Llama 3.3 70B Versatile",
+                        displayName = "GPT-OSS 120B (Groq)",
                         roleSummary = "Fast",
                         capabilities = setOf(ModelCapability.REASONING, ModelCapability.CODING),
                         latencyTier = "Ultra Fast",

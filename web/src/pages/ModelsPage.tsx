@@ -2,11 +2,16 @@ import { useMemo, useState } from "react";
 import { Check, Cpu, Play, Sparkles, Zap } from "lucide-react";
 import { backendClient, BackendApiError } from "../services/backendClient";
 import { MarkdownRenderer } from "../components/MarkdownRenderer";
-import type { ProviderStatusItem, RoutingPolicy } from "../types/myraa";
+import type {
+  ModelRegistryEntry,
+  ProviderStatusItem,
+  RoutingPolicy
+} from "../types/myraa";
 
 interface ModelsPageProps {
   backendUrl: string;
   providers: ProviderStatusItem[];
+  modelRegistry?: ModelRegistryEntry[];
   selectedProviderId: string;
   selectedModelId: string;
   routingPolicy: RoutingPolicy;
@@ -46,6 +51,7 @@ const ROUTING_POLICIES: Array<{ id: RoutingPolicy; title: string; summary: strin
 export function ModelsPage({
   backendUrl,
   providers,
+  modelRegistry = [],
   selectedProviderId,
   selectedModelId,
   routingPolicy,
@@ -249,6 +255,48 @@ export function ModelsPage({
           })}
         </div>
       </section>
+
+      {modelRegistry.length > 0 && (
+        <section className="glass-card" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          <div>
+            <h3 style={{ margin: 0 }}>Unified Free-First AI Model Registry</h3>
+            <p style={{ margin: "4px 0 0", color: "var(--text-secondary)", fontSize: "0.84rem" }}>
+              Strict Free-First eligibility matrix used by MyraaIntelligentRouter. Paid providers remain excluded from auto-routing and failover unless explicitly chosen.
+            </p>
+          </div>
+          <div className="grid-cards">
+            {modelRegistry.map((entry) => (
+              <div
+                key={entry.key}
+                className={`glass-card ${entry.availability === "AVAILABLE" ? "glass-card-highlight" : ""}`}
+                style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "12px" }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: "0.88rem" }}>{entry.displayName}</strong>
+                  <span className={`badge ${entry.freeEligible ? "badge-teal" : "badge-amber"}`} style={{ fontSize: "0.68rem" }}>
+                    {entry.freeEligible ? "FREE ELIGIBLE" : "PAID RESTRICTED"}
+                  </span>
+                </div>
+                <span style={{ fontSize: "0.75rem", color: "var(--text-secondary)" }}>
+                  {entry.providerName} • <code>{entry.modelId}</code>
+                </span>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", fontSize: "0.72rem" }}>
+                  <span className="badge badge-blue" style={{ fontSize: "0.66rem" }}>
+                    {Math.round(entry.contextLimit / 1000)}K CTX
+                  </span>
+                  {entry.capabilities.coding && <span className="badge badge-purple" style={{ fontSize: "0.66rem" }}>Coding</span>}
+                  {entry.capabilities.reasoning && <span className="badge badge-purple" style={{ fontSize: "0.66rem" }}>Reasoning</span>}
+                  {entry.capabilities.vision && <span className="badge badge-purple" style={{ fontSize: "0.66rem" }}>Vision</span>}
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.74rem", color: "var(--text-secondary)" }}>
+                  <span>Status: <strong>{entry.availability}</strong></span>
+                  <span>Rate: <strong>{entry.rateLimitStatus}</strong></span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="glass-card" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>

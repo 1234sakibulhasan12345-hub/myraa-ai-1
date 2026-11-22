@@ -5,6 +5,8 @@ import { ensureFirebaseInitialized } from "../services/firebaseClient";
 import type {
   AppCheckRegistrarStatus,
   BackendHealthInfo,
+  SuperBrainDiagnosticsReport,
+  SuperBrainDiagnosticState,
   VaultDiagnosticsInfo
 } from "../types/myraa";
 
@@ -12,14 +14,34 @@ interface DiagnosticsPageProps {
   backendUrl: string;
   health: BackendHealthInfo | null;
   vaultDiagnostics: VaultDiagnosticsInfo | null;
+  brainDiagnostics?: SuperBrainDiagnosticsReport | null;
   onHealthUpdated: (health: BackendHealthInfo | null) => void;
+  onBrainDiagnosticsUpdated?: (report: SuperBrainDiagnosticsReport | null) => void;
+}
+
+function diagnosticBadgeClass(state: SuperBrainDiagnosticState | string): string {
+  switch (state) {
+    case "WORKING":
+      return "badge-teal";
+    case "CONNECTED":
+    case "CONFIGURED":
+      return "badge-blue";
+    case "DEGRADED":
+      return "badge-amber";
+    case "FAILED":
+      return "badge-crimson";
+    default:
+      return "badge-amber";
+  }
 }
 
 export function DiagnosticsPage({
   backendUrl,
   health,
   vaultDiagnostics,
-  onHealthUpdated
+  brainDiagnostics = null,
+  onHealthUpdated,
+  onBrainDiagnosticsUpdated
 }: DiagnosticsPageProps) {
   const [running, setRunning] = useState(false);
   const [registrarStatus, setRegistrarStatus] = useState<
@@ -28,10 +50,14 @@ export function DiagnosticsPage({
   const [lastVaultInfo, setLastVaultInfo] = useState<VaultDiagnosticsInfo | null>(
     vaultDiagnostics
   );
+  const [localBrainDiag, setLocalBrainDiag] = useState<SuperBrainDiagnosticsReport | null>(
+    brainDiagnostics
+  );
   const [diagnosticError, setDiagnosticError] = useState("");
   const [checkedAtMs, setCheckedAtMs] = useState<number | null>(null);
 
   const firebaseDiag = ensureFirebaseInitialized().diagnostics;
+  const effectiveBrainDiag = brainDiagnostics || localBrainDiag;
 
   const runFullDiagnostics = async () => {
     setRunning(true);
@@ -39,13 +65,18 @@ export function DiagnosticsPage({
     try {
       const h = await backendClient.checkHealth(backendUrl);
       onHealthUpdated(h);
-      const [reg, keysRes] = await Promise.all([
+      const [reg, keysRes, brainRes] = await Promise.all([
         backendClient.fetchRegistrarStatus(backendUrl),
-        backendClient.fetchProviderKeysSummary(backendUrl)
+        backendClient.fetchProviderKeysSummary(backendUrl),
+        backendClient.fetchBrainDiagnostics(backendUrl, { liveProbe: true }).catch(() => null)
       ]);
       setRegistrarStatus(reg);
       if (keysRes.vaultStatus) {
         setLastVaultInfo(keysRes.vaultStatus);
+      }
+      if (brainRes) {
+        setLocalBrainDiag(brainRes);
+        onBrainDiagnosticsUpdated?.(brainRes);
       }
       setCheckedAtMs(Date.now());
     } catch (err) {
@@ -174,6 +205,81 @@ export function DiagnosticsPage({
           </div>
         </div>
       </section>
+
+      {effectiveBrainDiag && (
+        <section className="glass-card" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+            <h3 style={{ margin: 0 }}>MYRAA Super Brain Subsystem Verification</h3>
+            <span className={`badge ${effectiveBrainDiag.summary.multiAiReady ? "badge-teal" : "badge-amber"}`}>
+              {effectiveBrainDiag.summary.multiAiReady
+                ? `MULTI-AI READY (${effectiveBrainDiag.summary.availableFreeProvidersCount} FREE PROVIDERS)`
+                : `SINGLE-AI / DEGRADED (${effectiveBrainDiag.summary.availableFreeProvidersCount} READY)`}
+            </span>
+          </div>
+
+          <div className="grid-cards">
+            {effectiveBrainDiag.subsystems.map((sub) => (
+              <div
+                key={sub.id}
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  background: "rgba(6, 7, 20, 0.58)",
+                  border: "1px solid var(--border-subtle)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "6px"
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                  <strong style={{ fontSize: "0.84rem" }}>{sub.label}</strong>
+                  <span className={`badge ${diagnosticBadgeClass(sub.status)}`} style={{ fontSize: "0.68rem" }}>
+                    {sub.status}
+                  </span>
+                </div>
+                <span style={{ fontSize: "0.78rem", color: "var(--text-secondary)" }}>
+                  {sub.detail}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <strong style={{ fontSize: "0.86rem" }}>Provider Health & Verification Matrix</strong>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: "8px" }}>
+              {effectiveBrainDiag.providers.map((prov) => (
+                <div
+                  key={prov.providerId}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: "8px",
+                    background: "rgba(19, 24, 56, 0.72)",
+                    border: "1px solid var(--border-subtle)",
+                    fontSize: "0.76rem",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "4px"
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                    <strong>{prov.displayName}</strong>
+                    <span className={`badge ${diagnosticBadgeClass(prov.diagnosticState)}`} style={{ fontSize: "0.64rem" }}>
+                      {prov.diagnosticState}
+                    </span>
+                  </div>
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    {prov.freeEligible ? "Free Tier" : "Paid Tier"} • Circuit: <code>{prov.circuitState}</code>
+                    {prov.latencyEmaMs ? ` • ${prov.latencyEmaMs}ms` : ""}
+                  </span>
+                  {prov.lastErrorMessage && (
+                    <span style={{ color: "var(--crimson-error)" }}>{prov.lastErrorMessage}</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       <section className="glass-card" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
         <h3 style={{ margin: 0 }}>Browser Origin & CORS Checklist</h3>

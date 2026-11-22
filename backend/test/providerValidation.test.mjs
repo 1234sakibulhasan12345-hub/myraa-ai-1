@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createAiProviderRouter } from "../src/aiProviders.mjs";
+import { createAiProviderRouter, PROVIDER_CONFIGS } from "../src/aiProviders.mjs";
 import { createFirebaseAuthVerifier } from "../src/auth.mjs";
 import { createBuildQueueManager } from "../src/buildWorker.mjs";
 import { createProviderKeyVault, normalizeCredentialInput } from "../src/providerKeyVault.mjs";
@@ -47,7 +47,7 @@ test("Groq official validation uses /openai/v1/models Bearer auth, handles WAF 4
 
       if (mode === "valid_models") {
         return new Response(
-          JSON.stringify({ data: [{ id: "llama-3.3-70b-versatile" }, { id: "whisper-large-v3" }] }),
+          JSON.stringify({ data: [{ id: "openai/gpt-oss-120b" }, { id: "whisper-large-v3" }] }),
           { status: 200, headers: { "content-type": "application/json" } }
         );
       }
@@ -87,7 +87,9 @@ test("Groq official validation uses /openai/v1/models Bearer auth, handles WAF 4
   assert.equal(ok.connected, true);
   assert.equal(ok.statusCode, "CONNECTED_LIVE");
   assert.equal(ok.errorCategory, "NONE");
-  assert.ok(ok.models.includes("llama-3.3-70b-versatile"));
+  assert.equal(PROVIDER_CONFIGS.groq.defaultModel, "openai/gpt-oss-120b");
+  assert.equal(PROVIDER_CONFIGS.groq.availableModels.includes("llama-3.3-70b-versatile"), false);
+  assert.ok(ok.models.includes("openai/gpt-oss-120b"));
   assert.equal(ok.models.includes("whisper-large-v3"), false);
 
   // 2. HTML WAF 403 on /models triggers inference fallback and succeeds without false INVALID_API_KEY
@@ -136,9 +138,13 @@ test("All supported free & legacy providers validate using their official endpoi
     const h = init.headers || {};
     requests.push({ u, method: init.method || "GET", auth: h.Authorization || h["x-api-key"] || "" });
 
+    if (u === "https://generativelanguage.googleapis.com/v1beta/models") {
+      assert.equal(h["x-goog-api-key"], "AIzaTestGemini12345678");
+      return new Response(JSON.stringify({ models: [{ name: "models/gemini-2.5-flash" }] }), { status: 200 });
+    }
     if (u === "https://api.groq.com/openai/v1/models") {
       assert.equal(h.Authorization, "Bearer gsk_test_12345678");
-      return new Response(JSON.stringify({ data: [{ id: "llama-3.3-70b-versatile" }] }), { status: 200 });
+      return new Response(JSON.stringify({ data: [{ id: "openai/gpt-oss-120b" }] }), { status: 200 });
     }
     if (u === "https://openrouter.ai/api/v1/auth/key") {
       assert.equal(h.Authorization, "Bearer sk-or-v1-test1234");
@@ -210,6 +216,7 @@ test("All supported free & legacy providers validate using their official endpoi
 
   const router = createAiProviderRouter({
     env: {
+      GEMINI_API_KEY: "AIzaTestGemini12345678",
       GROQ_API_KEY: "gsk_test_12345678",
       OPENROUTER_API_KEY: "sk-or-v1-test1234",
       MISTRAL_API_KEY: "mis_test_12345678",
@@ -227,7 +234,7 @@ test("All supported free & legacy providers validate using their official endpoi
   });
 
   const allStatuses = await router.getProviderStatuses({ liveProbe: true });
-  assert.equal(allStatuses.length, 11);
+  assert.equal(allStatuses.length, 12);
   for (const st of allStatuses) {
     assert.equal(st.connected, true, `Expected ${st.providerId} to connect, got ${st.statusCode}: ${st.message}`);
     assert.equal(st.statusCode, "CONNECTED_LIVE");
@@ -271,7 +278,7 @@ test("Encrypted vault preserves existing valid keys on failed candidate save and
       const auth = String(init?.headers?.Authorization || "");
       if (u === "https://api.groq.com/openai/v1/models") {
         if (auth === "Bearer gsk_existing_good_1111") {
-          return new Response(JSON.stringify({ data: [{ id: "llama-3.3-70b-versatile" }] }), { status: 200 });
+          return new Response(JSON.stringify({ data: [{ id: "openai/gpt-oss-120b" }] }), { status: 200 });
         }
         return new Response(JSON.stringify({ error: { message: "Invalid API Key" } }), { status: 401 });
       }
@@ -392,4 +399,32 @@ test("Cross-provider key prefix mismatch (e.g. OpenRouter sk-or- pasted into Gro
   assert.match(res.message, /OpenRouter Free Models/i);
   assert.match(res.message, /gsk_/i);
 });
+
+test("Groq inference remaps retired llama-3.3-70b-versatile to official openai/gpt-oss-120b", async () => {
+  let seenBodyModel = "";
+  const router = createAiProviderRouter({
+    env: { GROQ_API_KEY: "gsk_test_remap_12345678" },
+    fetchImpl: async (_url, init = {}) => {
+      const parsed = JSON.parse(String(init.body || "{}"));
+      seenBodyModel = parsed.model;
+      return new Response(
+        JSON.stringify({
+          model: seenBodyModel,
+          choices: [{ message: { content: "Groq gpt-oss-120b OK" } }],
+          usage: { prompt_tokens: 5, completion_tokens: 4 }
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+  });
+
+  const out = await router.generateText({
+    providerId: "groq",
+    modelId: "llama-3.3-70b-versatile",
+    prompt: "Say hi"
+  });
+  assert.equal(seenBodyModel, "openai/gpt-oss-120b");
+  assert.equal(out.modelId, "openai/gpt-oss-120b");
+});
+
 

@@ -3,8 +3,15 @@ import type {
   AppCheckRegistrarStatus,
   BackendErrorCategory,
   BackendHealthInfo,
+  BrainLanguage,
+  BrainMode,
+  ModelRegistryEntry,
   ProviderKeySummaryItem,
   ProviderStatusItem,
+  RoutingPolicy,
+  SuperBrainActivity,
+  SuperBrainDiagnosticsReport,
+  SuperBrainPhaseEvent,
   VaultDiagnosticsInfo
 } from "../types/myraa";
 import { getFirebaseIdToken, getWebAppCheckTokenBestEffort } from "./firebaseClient";
@@ -75,6 +82,9 @@ export function detectCrossProviderKeyPrefixMismatch(
   }
   if (key.startsWith("sk-ant-") && providerId !== "anthropic_claude") {
     return "Wrong provider card: keys starting with 'sk-ant-' belong to Anthropic Claude, not this provider.";
+  }
+  if (key.startsWith("AIza") && providerId !== "google_gemini") {
+    return "Wrong provider card: keys starting with 'AIza' belong to Google Gemini, not this provider.";
   }
   return null;
 }
@@ -489,7 +499,25 @@ export class MyraaBackendClient {
             latencyMs?: number;
             fallbackUsed?: boolean;
             fallbackFromProviderId?: string | null;
+            error?: string;
+            errorCode?: string;
+            errorCategory?: string;
+            httpStatus?: number;
           };
+          if (parsed.error) {
+            const category = classifyBackendErrorCategory(
+              parsed.httpStatus || 502,
+              parsed.errorCode,
+              parsed.errorCategory,
+              parsed.error
+            );
+            throw new BackendApiError(
+              parsed.error,
+              parsed.httpStatus || 502,
+              parsed.errorCode || category,
+              category
+            );
+          }
           if (parsed.delta) {
             accumulated += parsed.delta;
             payload.onDelta(parsed.delta, accumulated);
@@ -497,7 +525,8 @@ export class MyraaBackendClient {
           if (parsed.done) {
             finalMeta = parsed;
           }
-        } catch {
+        } catch (err) {
+          if (err instanceof BackendApiError) throw err;
           // Ignore malformed SSE comment/keepalive chunk
         }
       }
@@ -514,13 +543,250 @@ export class MyraaBackendClient {
 
     return {
       providerId: finalMeta.providerId || payload.providerId || "groq",
-      modelId: finalMeta.modelId || payload.modelId || "llama-3.3-70b-versatile",
+      modelId: finalMeta.modelId || payload.modelId || "openai/gpt-oss-120b",
       text: accumulated,
       promptTokens: finalMeta.promptTokens || Math.ceil(payload.prompt.length / 4),
       completionTokens: finalMeta.completionTokens || Math.ceil(accumulated.length / 4),
       latencyMs: finalMeta.latencyMs || 1,
       fallbackUsed: Boolean(finalMeta.fallbackUsed),
       fallbackFromProviderId: finalMeta.fallbackFromProviderId || null
+    };
+  }
+
+  async fetchBrainRegistry(
+    baseUrl: string,
+    includePaid = true
+  ): Promise<{ policy: string; models: ModelRegistryEntry[] }> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/brain/registry?includePaid=${includePaid ? "true" : "false"}`,
+      (bearer, appCheck) => ({
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        }
+      })
+    );
+    return this.parseJsonOrThrow<{ policy: string; models: ModelRegistryEntry[] }>(
+      response,
+      "Failed to fetch MYRAA model registry",
+      tokenRefreshedOnRetry
+    );
+  }
+
+  async fetchBrainDiagnostics(
+    baseUrl: string,
+    options?: { liveProbe?: boolean }
+  ): Promise<SuperBrainDiagnosticsReport> {
+    const clean = this.assertValidUrl(baseUrl);
+    const probe = options?.liveProbe ? "true" : "false";
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/brain/diagnostics?probe=${probe}`,
+      (bearer, appCheck) => ({
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        }
+      })
+    );
+    return this.parseJsonOrThrow<SuperBrainDiagnosticsReport>(
+      response,
+      "Failed to fetch MYRAA Super Brain diagnostics",
+      tokenRefreshedOnRetry
+    );
+  }
+
+  async orchestrateBrain(
+    baseUrl: string,
+    payload: {
+      prompt: string;
+      systemPrompt?: string;
+      history?: Array<{ role: "user" | "assistant"; content: string }>;
+      mode?: BrainMode;
+      routingPolicy?: RoutingPolicy;
+      preferredProviderId?: string;
+      preferredModelId?: string;
+      language?: BrainLanguage;
+      allowFallback?: boolean;
+      signal?: AbortSignal;
+    }
+  ): Promise<GenerateAiResponse & { activity?: SuperBrainActivity }> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/brain/orchestrate`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        signal: payload.signal,
+        body: JSON.stringify({
+          prompt: payload.prompt,
+          systemPrompt: payload.systemPrompt,
+          history: payload.history || [],
+          mode: payload.mode || "AUTO",
+          routingPolicy: payload.routingPolicy || "AUTO_BALANCED",
+          preferredProviderId: payload.preferredProviderId || "",
+          preferredModelId: payload.preferredModelId || "",
+          language: payload.language || "AUTO",
+          allowFallback: payload.allowFallback ?? true
+        })
+      })
+    );
+    return this.parseJsonOrThrow<GenerateAiResponse & { activity?: SuperBrainActivity }>(
+      response,
+      "MYRAA Super Brain orchestration failed",
+      tokenRefreshedOnRetry
+    );
+  }
+
+  async streamOrchestratedBrain(
+    baseUrl: string,
+    payload: {
+      prompt: string;
+      systemPrompt?: string;
+      history?: Array<{ role: "user" | "assistant"; content: string }>;
+      mode?: BrainMode;
+      routingPolicy?: RoutingPolicy;
+      preferredProviderId?: string;
+      preferredModelId?: string;
+      language?: BrainLanguage;
+      allowFallback?: boolean;
+      signal?: AbortSignal;
+      onPhase?: (phase: SuperBrainPhaseEvent) => void;
+      onDelta: (delta: string, accumulated: string) => void;
+    }
+  ): Promise<GenerateAiResponse & { activity?: SuperBrainActivity }> {
+    const clean = this.assertValidUrl(baseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/brain/stream`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        signal: payload.signal,
+        body: JSON.stringify({
+          prompt: payload.prompt,
+          systemPrompt: payload.systemPrompt,
+          history: payload.history || [],
+          mode: payload.mode || "AUTO",
+          routingPolicy: payload.routingPolicy || "AUTO_BALANCED",
+          preferredProviderId: payload.preferredProviderId || "",
+          preferredModelId: payload.preferredModelId || "",
+          language: payload.language || "AUTO",
+          allowFallback: payload.allowFallback ?? true
+        })
+      })
+    );
+
+    if (!response.ok) {
+      await this.parseJsonOrThrow(response, "Super Brain stream failed", tokenRefreshedOnRetry);
+    }
+
+    if (!response.body) {
+      throw new BackendApiError(
+        "Streaming response body is unavailable in this browser.",
+        502,
+        "PROVIDER_UNAVAILABLE",
+        "PROVIDER_UNAVAILABLE"
+      );
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let accumulated = "";
+    let finalMeta: Partial<GenerateAiResponse & { activity?: SuperBrainActivity }> = {};
+    let latestActivity: SuperBrainActivity | undefined;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
+        const jsonPart = line.slice(5).trim();
+        if (!jsonPart) continue;
+        try {
+          const parsed = JSON.parse(jsonPart) as {
+            phase?: SuperBrainPhaseEvent;
+            delta?: string;
+            done?: boolean;
+            providerId?: string;
+            modelId?: string;
+            promptTokens?: number;
+            completionTokens?: number;
+            latencyMs?: number;
+            fallbackUsed?: boolean;
+            fallbackFromProviderId?: string | null;
+            activity?: SuperBrainActivity;
+            error?: string;
+            errorCode?: string;
+            errorCategory?: string;
+            httpStatus?: number;
+          };
+          if (parsed.phase) {
+            latestActivity = parsed.phase.activity;
+            payload.onPhase?.(parsed.phase);
+          }
+          if (parsed.error) {
+            const category = classifyBackendErrorCategory(
+              parsed.httpStatus || 502,
+              parsed.errorCode,
+              parsed.errorCategory,
+              parsed.error
+            );
+            throw new BackendApiError(
+              parsed.error,
+              parsed.httpStatus || 502,
+              parsed.errorCode || category,
+              category
+            );
+          }
+          if (parsed.delta) {
+            accumulated += parsed.delta;
+            payload.onDelta(parsed.delta, accumulated);
+          }
+          if (parsed.done) {
+            finalMeta = parsed;
+            if (parsed.activity) latestActivity = parsed.activity;
+          }
+        } catch (err) {
+          if (err instanceof BackendApiError) throw err;
+          // Ignore malformed keepalive chunk
+        }
+      }
+    }
+
+    if (!accumulated.trim()) {
+      throw new BackendApiError(
+        "Super Brain stream finished without text output.",
+        502,
+        "PROVIDER_UNAVAILABLE",
+        "PROVIDER_UNAVAILABLE"
+      );
+    }
+
+    return {
+      providerId: finalMeta.providerId || payload.preferredProviderId || "groq",
+      modelId: finalMeta.modelId || payload.preferredModelId || "openai/gpt-oss-120b",
+      text: accumulated,
+      promptTokens: finalMeta.promptTokens || Math.ceil(payload.prompt.length / 4),
+      completionTokens: finalMeta.completionTokens || Math.ceil(accumulated.length / 4),
+      latencyMs: finalMeta.latencyMs || 1,
+      fallbackUsed: Boolean(finalMeta.fallbackUsed),
+      fallbackFromProviderId: finalMeta.fallbackFromProviderId || null,
+      activity: finalMeta.activity || latestActivity
     };
   }
 }

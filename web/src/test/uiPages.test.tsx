@@ -49,7 +49,7 @@ const SAMPLE_PROVIDERS: ProviderStatusItem[] = [
     latencyMs: 142,
     lastCheckedEpochMs: 1700000000000,
     message: "Verified against Groq API",
-    models: ["llama-3.3-70b-versatile"]
+    models: ["openai/gpt-oss-120b"]
   },
   {
     providerId: "openrouter_free",
@@ -138,7 +138,7 @@ describe("MYRAA AI Web UI Pages", () => {
         role: "user",
         content: "Show Kotlin sample",
         providerId: "groq",
-        modelId: "llama-3.3-70b-versatile",
+        modelId: "openai/gpt-oss-120b",
         language: "AUTO",
         createdAtMs: Date.now()
       },
@@ -147,7 +147,7 @@ describe("MYRAA AI Web UI Pages", () => {
         role: "assistant",
         content: "Here is a snippet:\n```kotlin\nfun greet() = println(\"MYRAA\")\n```",
         providerId: "groq",
-        modelId: "llama-3.3-70b-versatile",
+        modelId: "openai/gpt-oss-120b",
         language: "AUTO",
         latencyMs: 120,
         createdAtMs: Date.now()
@@ -159,7 +159,7 @@ describe("MYRAA AI Web UI Pages", () => {
         messages={messages}
         providers={SAMPLE_PROVIDERS}
         selectedProviderId="groq"
-        selectedModelId="llama-3.3-70b-versatile"
+        selectedModelId="openai/gpt-oss-120b"
         language="AUTO"
         geminiWebAvailable={true}
         isGenerating={false}
@@ -246,7 +246,7 @@ describe("MYRAA AI Web UI Pages", () => {
         backendUrl="https://myraa-super-brain-backend.onrender.com"
         providers={SAMPLE_PROVIDERS}
         selectedProviderId="groq"
-        selectedModelId="llama-3.3-70b-versatile"
+        selectedModelId="openai/gpt-oss-120b"
         routingPolicy="AUTO_BALANCED"
         onSelectDefaultModel={vi.fn()}
         onChangeRoutingPolicy={vi.fn()}

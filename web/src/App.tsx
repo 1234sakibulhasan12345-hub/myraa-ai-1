@@ -42,11 +42,15 @@ import type {
   BackendErrorCategory,
   BackendHealthInfo,
   BrainLanguage,
+  BrainMode,
   ChatMessage,
   ConversationProject,
+  ModelRegistryEntry,
   NavPageId,
   ProviderStatusItem,
   RoutingPolicy,
+  SuperBrainActivity,
+  SuperBrainDiagnosticsReport,
   UserWorkspaceProfile,
   VaultDiagnosticsInfo
 } from "./types/myraa";
@@ -82,10 +86,21 @@ export function App() {
   const [health, setHealth] = useState<BackendHealthInfo | null>(null);
   const [providers, setProviders] = useState<ProviderStatusItem[]>([]);
   const [vaultStatus, setVaultStatus] = useState<VaultDiagnosticsInfo | null>(null);
+  const [modelRegistry, setModelRegistry] = useState<ModelRegistryEntry[]>([]);
+  const [brainDiagnostics, setBrainDiagnostics] = useState<SuperBrainDiagnosticsReport | null>(null);
   const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
 
+  const [brainMode, setBrainMode] = useState<BrainMode>(() => {
+    if (typeof window !== "undefined") {
+      const saved = window.localStorage.getItem("myraa_web_brain_mode");
+      if (saved === "AUTO" || saved === "SINGLE" || saved === "MULTI") return saved;
+    }
+    return "AUTO";
+  });
+  const [liveBrainActivity, setLiveBrainActivity] = useState<SuperBrainActivity | null>(null);
+
   const [selectedProviderId, setSelectedProviderId] = useState<string>("groq");
-  const [selectedModelId, setSelectedModelId] = useState<string>("llama-3.3-70b-versatile");
+  const [selectedModelId, setSelectedModelId] = useState<string>("openai/gpt-oss-120b");
 
   const [projects, setProjects] = useState<ConversationProject[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>("");
@@ -106,13 +121,21 @@ export function App() {
       }
 
       try {
-        const [provRes, keysRes] = await Promise.all([
+        const [provRes, keysRes, regRes, diagRes] = await Promise.all([
           backendClient.fetchProviderStatuses(targetUrl, { liveProbe: true }),
-          backendClient.fetchProviderKeysSummary(targetUrl).catch(() => null)
+          backendClient.fetchProviderKeysSummary(targetUrl).catch(() => null),
+          backendClient.fetchBrainRegistry(targetUrl, true).catch(() => null),
+          backendClient.fetchBrainDiagnostics(targetUrl, { liveProbe: false }).catch(() => null)
         ]);
         setProviders(provRes.providers);
         if (keysRes?.vaultStatus) {
           setVaultStatus(keysRes.vaultStatus);
+        }
+        if (regRes?.models) {
+          setModelRegistry(regRes.models);
+        }
+        if (diagRes) {
+          setBrainDiagnostics(diagRes);
         }
         const firstConnected = provRes.providers.find((p) => p.connected && p.models.length > 0);
         if (firstConnected) {
@@ -283,8 +306,14 @@ export function App() {
     }
 
     setIsGenerating(true);
+    setLiveBrainActivity(null);
     const controller = new AbortController();
     abortRef.current = controller;
+
+    const historyContext = messages
+      .filter((m) => !m.error && m.content.trim().length > 0)
+      .slice(-8)
+      .map((m) => ({ role: m.role, content: m.content }));
 
     try {
       let finalText = "";
@@ -295,8 +324,18 @@ export function App() {
       let fallbackFrom: string | null = null;
       let promptTokens = 0;
       let completionTokens = 0;
+      let activity: SuperBrainActivity | undefined;
 
-      if (selectedProviderId === "google_gemini" && firebaseInfo.diagnostics.geminiWebAvailable) {
+      const backendHasGemini = providers.some(
+        (p) => p.providerId === "google_gemini" && p.connected
+      );
+      const useWebGeminiOnly =
+        brainMode === "SINGLE" &&
+        selectedProviderId === "google_gemini" &&
+        !backendHasGemini &&
+        firebaseInfo.diagnostics.geminiWebAvailable;
+
+      if (useWebGeminiOnly) {
         const gem = await generateWithFirebaseGeminiWeb({
           modelId: selectedModelId || "gemini-2.5-flash",
           systemPrompt,
@@ -307,31 +346,63 @@ export function App() {
         usedModel = gem.modelId;
         latencyMs = gem.latencyMs;
       } else {
-        const res = await backendClient.streamText(backendUrl, {
-          providerId: selectedProviderId,
-          modelId: selectedModelId,
-          systemPrompt,
-          prompt: clean,
-          allowFallback: true,
-          signal: controller.signal,
-          onDelta: (_delta, accumulated) => {
-            if (!options?.speakResultOnly) {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantId ? { ...m, content: accumulated } : m
-                )
-              );
+        try {
+          const res = await backendClient.streamOrchestratedBrain(backendUrl, {
+            prompt: clean,
+            systemPrompt,
+            history: historyContext,
+            mode: brainMode,
+            routingPolicy,
+            preferredProviderId: selectedProviderId,
+            preferredModelId: selectedModelId,
+            language,
+            allowFallback: true,
+            signal: controller.signal,
+            onPhase: (phaseEvent) => {
+              if (!options?.speakResultOnly) {
+                setLiveBrainActivity(phaseEvent.activity);
+              }
+            },
+            onDelta: (_delta, accumulated) => {
+              if (!options?.speakResultOnly) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === assistantId ? { ...m, content: accumulated } : m
+                  )
+                );
+              }
             }
+          });
+          finalText = res.text;
+          usedProvider = res.providerId;
+          usedModel = res.modelId;
+          latencyMs = res.latencyMs;
+          fallbackUsed = res.fallbackUsed;
+          fallbackFrom = res.fallbackFromProviderId;
+          promptTokens = res.promptTokens;
+          completionTokens = res.completionTokens;
+          activity = res.activity;
+        } catch (orchestrateErr) {
+          const isMissingBackendKeys =
+            orchestrateErr instanceof BackendApiError &&
+            (orchestrateErr.errorCode === "MISSING_API_KEY" ||
+              orchestrateErr.errorCategory === "MISSING_API_KEY");
+          if (isMissingBackendKeys && firebaseInfo.diagnostics.geminiWebAvailable) {
+            const gem = await generateWithFirebaseGeminiWeb({
+              modelId: "gemini-2.5-flash",
+              systemPrompt,
+              prompt: clean
+            });
+            finalText = gem.text;
+            usedProvider = "google_gemini";
+            usedModel = gem.modelId;
+            latencyMs = gem.latencyMs;
+            fallbackUsed = true;
+            fallbackFrom = "backend_no_keys";
+          } else {
+            throw orchestrateErr;
           }
-        });
-        finalText = res.text;
-        usedProvider = res.providerId;
-        usedModel = res.modelId;
-        latencyMs = res.latencyMs;
-        fallbackUsed = res.fallbackUsed;
-        fallbackFrom = res.fallbackFromProviderId;
-        promptTokens = res.promptTokens;
-        completionTokens = res.completionTokens;
+        }
       }
 
       const finalMsg: ChatMessage = {
@@ -346,6 +417,7 @@ export function App() {
         completionTokens,
         fallbackUsed,
         fallbackFromProviderId: fallbackFrom,
+        superBrainActivity: activity,
         createdAtMs: Date.now()
       };
 
@@ -413,6 +485,7 @@ export function App() {
     } finally {
       abortRef.current = null;
       setIsGenerating(false);
+      setLiveBrainActivity(null);
     }
   };
 
@@ -563,6 +636,8 @@ export function App() {
           selectedProviderId={selectedProviderId}
           selectedModelId={selectedModelId}
           language={language}
+          brainMode={brainMode}
+          liveBrainActivity={liveBrainActivity}
           geminiWebAvailable={firebaseInfo.diagnostics.geminiWebAvailable}
           isGenerating={isGenerating}
           onSelectProvider={(pid, mid) => {
@@ -570,6 +645,12 @@ export function App() {
             setSelectedModelId(mid);
           }}
           onSelectLanguage={handleChangeLanguage}
+          onSelectBrainMode={(nextMode) => {
+            setBrainMode(nextMode);
+            if (typeof window !== "undefined") {
+              window.localStorage.setItem("myraa_web_brain_mode", nextMode);
+            }
+          }}
           onSendPrompt={(prompt) => void executePrompt(prompt)}
           onRegenerateLast={handleRegenerateLast}
           onStopGeneration={handleStopGeneration}
@@ -600,6 +681,7 @@ export function App() {
         <ModelsPage
           backendUrl={backendUrl}
           providers={providers}
+          modelRegistry={modelRegistry}
           selectedProviderId={selectedProviderId}
           selectedModelId={selectedModelId}
           routingPolicy={routingPolicy}
@@ -672,7 +754,9 @@ export function App() {
           backendUrl={backendUrl}
           health={health}
           vaultDiagnostics={vaultStatus}
+          brainDiagnostics={brainDiagnostics}
           onHealthUpdated={setHealth}
+          onBrainDiagnosticsUpdated={setBrainDiagnostics}
         />
       )}
 

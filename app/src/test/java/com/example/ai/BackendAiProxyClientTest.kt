@@ -99,7 +99,7 @@ class BackendAiProxyClientTest {
                             "keySource": "USER_VAULT",
                             "maskedKeyHint": "gsk_••••9999",
                             "message": "Verified live",
-                            "models": ["llama-3.3-70b-versatile"]
+                            "models": ["openai/gpt-oss-120b"]
                           }
                         }
                     """.trimIndent().toByteArray()
@@ -118,7 +118,7 @@ class BackendAiProxyClientTest {
                             "keySource": "NONE",
                             "maskedKeyHint": "",
                             "message": "Missing GROQ_API_KEY",
-                            "models": ["llama-3.3-70b-versatile"]
+                            "models": ["openai/gpt-oss-120b"]
                           }
                         }
                     """.trimIndent().toByteArray()

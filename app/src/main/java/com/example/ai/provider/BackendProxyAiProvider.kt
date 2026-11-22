@@ -202,10 +202,10 @@ class BackendProxyAiProvider(
             return when (providerId) {
                 ProviderId.GROQ -> listOf(
                     AiModelDescriptor(
-                        modelId = "llama-3.3-70b-versatile",
+                        modelId = "openai/gpt-oss-120b",
                         providerId = ProviderId.GROQ,
-                        displayName = "Llama 3.3 70B Versatile",
-                        roleSummary = "Ultra-fast general & engineering inference on Groq LPU",
+                        displayName = "GPT-OSS 120B (Groq)",
+                        roleSummary = "Flagship open-weight reasoning & engineering model on Groq",
                         capabilities = setOf(
                             ModelCapability.REASONING,
                             ModelCapability.CODING,
@@ -221,32 +221,6 @@ class BackendProxyAiProvider(
                         freeTierLimitsSummary = "Groq Free Tier • Rate-limited RPM/TPM/TPD"
                     ),
                     AiModelDescriptor(
-                        modelId = "llama-3.1-8b-instant",
-                        providerId = ProviderId.GROQ,
-                        displayName = "Llama 3.1 8B Instant",
-                        roleSummary = "Lowest-latency free model for fast subtasks & summaries",
-                        capabilities = setOf(ModelCapability.FAST_CHAT, ModelCapability.CODING),
-                        latencyTier = "Instant",
-                        costTier = "FREE",
-                        isLiveInCurrentBuild = isLive,
-                        requiresBillingOrBackendProxy = true,
-                        isFreeTier = true,
-                        freeTierLimitsSummary = "Groq Free Tier • High RPM allowance"
-                    ),
-                    AiModelDescriptor(
-                        modelId = "openai/gpt-oss-120b",
-                        providerId = ProviderId.GROQ,
-                        displayName = "GPT-OSS 120B (Groq)",
-                        roleSummary = "Open-weight reasoning powerhouse hosted free on Groq",
-                        capabilities = setOf(ModelCapability.REASONING, ModelCapability.CODING),
-                        latencyTier = "Fast",
-                        costTier = "FREE",
-                        isLiveInCurrentBuild = isLive,
-                        requiresBillingOrBackendProxy = true,
-                        isFreeTier = true,
-                        freeTierLimitsSummary = "Groq Free Tier"
-                    ),
-                    AiModelDescriptor(
                         modelId = "openai/gpt-oss-20b",
                         providerId = ProviderId.GROQ,
                         displayName = "GPT-OSS 20B (Groq)",
@@ -258,6 +232,19 @@ class BackendProxyAiProvider(
                         requiresBillingOrBackendProxy = true,
                         isFreeTier = true,
                         freeTierLimitsSummary = "Groq Free Tier"
+                    ),
+                    AiModelDescriptor(
+                        modelId = "llama-3.1-8b-instant",
+                        providerId = ProviderId.GROQ,
+                        displayName = "Llama 3.1 8B Instant",
+                        roleSummary = "Lowest-latency free model for fast subtasks & summaries",
+                        capabilities = setOf(ModelCapability.FAST_CHAT, ModelCapability.CODING),
+                        latencyTier = "Instant",
+                        costTier = "FREE",
+                        isLiveInCurrentBuild = isLive,
+                        requiresBillingOrBackendProxy = true,
+                        isFreeTier = true,
+                        freeTierLimitsSummary = "Groq Free Tier • High RPM allowance"
                     )
                 )
 

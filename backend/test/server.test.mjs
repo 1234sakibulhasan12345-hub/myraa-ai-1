@@ -670,11 +670,11 @@ test("Free-tier AI providers support honest status classification, Cohere v2, Op
         return new Response(JSON.stringify({ error: { message: "Service unavailable" } }), { status: 503 });
       }
       if (u.endsWith("/models")) {
-        return new Response(JSON.stringify({ data: [{ id: "llama-3.3-70b-versatile" }] }), { status: 200 });
+        return new Response(JSON.stringify({ data: [{ id: "openai/gpt-oss-120b" }] }), { status: 200 });
       }
       return new Response(
         JSON.stringify({
-          model: "llama-3.3-70b-versatile",
+          model: "openai/gpt-oss-120b",
           choices: [{ message: { content: "Groq live free response" } }],
           usage: { prompt_tokens: 12, completion_tokens: 6 }
         }),
@@ -755,7 +755,7 @@ test("Free-tier AI providers support honest status classification, Cohere v2, Op
     });
     assert.equal(initialResp.status, 200);
     const { providers: initialProviders } = await initialResp.json();
-    assert.equal(initialProviders.length, 7);
+    assert.equal(initialProviders.length, 8);
     assert.ok(initialProviders.every((p) => p.freeTier === true));
     assert.ok(initialProviders.every((p) => p.connected === false && p.statusCode === "MISSING_API_KEY"));
 
@@ -871,7 +871,7 @@ test("Free-tier AI providers support honest status classification, Cohere v2, Op
       headers: { Authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
       body: JSON.stringify({
         providerId: "groq",
-        modelId: "llama-3.3-70b-versatile",
+        modelId: "openai/gpt-oss-120b",
         prompt: "Test fallback",
         allowFallback: true
       })

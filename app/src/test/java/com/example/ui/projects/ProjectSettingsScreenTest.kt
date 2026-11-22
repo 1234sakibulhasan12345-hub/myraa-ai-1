@@ -127,7 +127,7 @@ class ProjectSettingsScreenTest {
             val body = """
                 {
                   "providers": [
-                    {"providerId": "groq", "freeTier": true, "connected": false, "statusCode": "MISSING_API_KEY", "keySource": "NONE", "maskedKeyHint": "", "message": "Missing GROQ_API_KEY", "models": ["llama-3.3-70b-versatile"]},
+                    {"providerId": "groq", "freeTier": true, "connected": false, "statusCode": "MISSING_API_KEY", "keySource": "NONE", "maskedKeyHint": "", "message": "Missing GROQ_API_KEY", "models": ["openai/gpt-oss-120b"]},
                     {"providerId": "openrouter_free", "freeTier": true, "connected": false, "statusCode": "MISSING_API_KEY", "keySource": "NONE", "maskedKeyHint": "", "message": "Missing OPENROUTER_API_KEY", "models": ["openrouter/free"]},
                     {"providerId": "mistral", "freeTier": true, "connected": false, "statusCode": "MISSING_API_KEY", "keySource": "NONE", "maskedKeyHint": "", "message": "Missing MISTRAL_API_KEY", "models": ["mistral-small-latest"]},
                     {"providerId": "cohere", "freeTier": true, "connected": false, "statusCode": "MISSING_API_KEY", "keySource": "NONE", "maskedKeyHint": "", "message": "Missing COHERE_API_KEY", "models": ["command-a-03-2025"]},
@@ -158,7 +158,7 @@ class ProjectSettingsScreenTest {
                     "keySource": "NONE",
                     "maskedKeyHint": "",
                     "message": "Groq rejected this API key (401 Unauthorized).",
-                    "models": ["llama-3.3-70b-versatile"]
+                    "models": ["openai/gpt-oss-120b"]
                   }
                 }
                 """.trimIndent().toByteArray()
@@ -176,7 +176,7 @@ class ProjectSettingsScreenTest {
                     "keySource": "USER_VAULT",
                     "maskedKeyHint": "gsk_••••5678",
                     "message": "Verified live against Groq.",
-                    "models": ["llama-3.3-70b-versatile"]
+                    "models": ["openai/gpt-oss-120b"]
                   }
                 }
                 """.trimIndent().toByteArray()

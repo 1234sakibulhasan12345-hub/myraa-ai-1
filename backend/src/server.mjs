@@ -11,6 +11,7 @@ import { BuildValidationError } from "./buildSecurity.mjs";
 import { createBuildQueueManager } from "./buildWorker.mjs";
 import { createCorsHandler } from "./cors.mjs";
 import { VaultError } from "./providerKeyVault.mjs";
+import { MyraaMasterOrchestrator } from "./superBrain/MyraaMasterOrchestrator.mjs";
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
@@ -48,6 +49,8 @@ export function createMyraaBackendServer(options = {}) {
   const buildManager = options.buildManager || createBuildQueueManager(options);
   const appCheckRegistrar = options.appCheckRegistrar || createAppCheckRegistrar(options);
   const corsHandler = options.corsHandler || createCorsHandler(options);
+  const masterOrchestrator =
+    options.masterOrchestrator || new MyraaMasterOrchestrator({ aiRouter, ...options.superBrainOptions });
 
   return http.createServer(async (req, res) => {
     const corsResult = corsHandler.handle(req, res);
@@ -104,6 +107,13 @@ export function createMyraaBackendServer(options = {}) {
           userId: authUser.uid,
           freeOnly
         });
+        if (probeLive) {
+          for (const st of providers) {
+            if (st.keyConfigured || st.statusCode === "INVALID_API_KEY") {
+              masterOrchestrator.healthMonitor.recordProbeResult(st.providerId, st);
+            }
+          }
+        }
         return sendJson(res, 200, { providers });
       }
 
@@ -178,6 +188,7 @@ export function createMyraaBackendServer(options = {}) {
           accountId,
           envKey: cfg.envKey
         });
+        masterOrchestrator.healthMonitor.recordProbeResult(providerId, verifiedStatus);
         return sendJson(res, 200, {
           saved: true,
           verified: Boolean(verifiedStatus.connected),
@@ -198,7 +209,155 @@ export function createMyraaBackendServer(options = {}) {
           liveProbe: false,
           userId: authUser.uid
         });
+        masterOrchestrator.healthMonitor.recordProbeResult(providerId, updatedStatus);
         return sendJson(res, 200, { deleted: true, provider: updatedStatus });
+      }
+
+      // === MYRAA AI SUPER BRAIN ROUTES ===
+      if (req.method === "GET" && pathname === "/v1/brain/registry") {
+        const includePaid = url.searchParams.get("includePaid") !== "false";
+        return sendJson(
+          res,
+          200,
+          masterOrchestrator.getRegistrySnapshot({
+            userId: authUser.uid,
+            includePaid
+          })
+        );
+      }
+
+      if (
+        (req.method === "GET" || req.method === "POST") &&
+        pathname === "/v1/brain/diagnostics"
+      ) {
+        const runLiveProbes = url.searchParams.get("probe") === "true" || req.method === "POST";
+        const registrarSnap = appCheckRegistrar.getStatus();
+        const vaultStats = aiRouter.keyVault.getDiagnostics();
+        const report = await masterOrchestrator.getDiagnosticsSnapshot({
+          userId: authUser.uid,
+          runLiveProbes,
+          authVerifierStatus: {
+            status: "WORKING",
+            detail: `Firebase ID token verification active for user ${authUser.uid}.`
+          },
+          appCheckStatus: {
+            status: registrarSnap.configured ? "WORKING" : "CONFIGURED",
+            detail: registrarSnap.configured
+              ? `App Check Auto-Registrar active (${registrarSnap.credentialMode}).`
+              : "App Check active on client; backend auto-registrar waiting on service account."
+          },
+          vaultStats
+        });
+        return sendJson(res, 200, report);
+      }
+
+      if (req.method === "POST" && pathname === "/v1/brain/orchestrate") {
+        const body = await readJsonBody(req);
+        const result = await masterOrchestrator.orchestrate({
+          userId: authUser.uid,
+          prompt: String(body.prompt || ""),
+          systemPrompt: body.systemPrompt || "",
+          history: Array.isArray(body.history) ? body.history : [],
+          mode: body.mode || "AUTO",
+          routingPolicy: body.routingPolicy || "AUTO_BALANCED",
+          preferredProviderId: body.preferredProviderId || "",
+          preferredModelId: body.preferredModelId || "",
+          allowPaidExplicit: Boolean(body.allowPaidExplicit),
+          allowFallback: body.allowFallback !== false,
+          hasImage: Boolean(body.hasImage),
+          hasDocument: Boolean(body.hasDocument),
+          language: body.language || "AUTO",
+          jsonMode: Boolean(body.jsonMode)
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === "POST" && pathname === "/v1/brain/stream") {
+        const body = await readJsonBody(req);
+        const cleanPrompt = String(body.prompt || "").trim();
+        if (!cleanPrompt) {
+          return sendJson(res, 400, {
+            error: "Prompt is required.",
+            errorCode: "INVALID_REQUEST",
+            errorCategory: "CONFIGURATION_ERROR"
+          });
+        }
+
+        const abortController = new AbortController();
+        res.on("close", () => {
+          if (!res.writableEnded) {
+            abortController.abort();
+          }
+        });
+
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive"
+        });
+
+        let latestActivity = null;
+        try {
+          const result = await masterOrchestrator.orchestrate({
+            userId: authUser.uid,
+            prompt: cleanPrompt,
+            systemPrompt: body.systemPrompt || "",
+            history: Array.isArray(body.history) ? body.history : [],
+            mode: body.mode || "AUTO",
+            routingPolicy: body.routingPolicy || "AUTO_BALANCED",
+            preferredProviderId: body.preferredProviderId || "",
+            preferredModelId: body.preferredModelId || "",
+            allowPaidExplicit: Boolean(body.allowPaidExplicit),
+            allowFallback: body.allowFallback !== false,
+            hasImage: Boolean(body.hasImage),
+            hasDocument: Boolean(body.hasDocument),
+            language: body.language || "AUTO",
+            jsonMode: false,
+            parentSignal: abortController.signal,
+            onPhase: (phaseEvent) => {
+              latestActivity = phaseEvent.activity;
+              if (!res.writableEnded && !abortController.signal.aborted) {
+                res.write(`data: ${JSON.stringify({ phase: phaseEvent })}\n\n`);
+              }
+            }
+          });
+
+          if (!res.writableEnded && !abortController.signal.aborted) {
+            const chunks = result.text.match(/.{1,120}/gs) || [result.text];
+            for (const piece of chunks) {
+              res.write(`data: ${JSON.stringify({ delta: piece })}\n\n`);
+            }
+            res.write(
+              `data: ${JSON.stringify({
+                done: true,
+                providerId: result.providerId,
+                modelId: result.modelId,
+                promptTokens: result.promptTokens,
+                completionTokens: result.completionTokens,
+                latencyMs: result.latencyMs,
+                fallbackUsed: Boolean(result.fallbackUsed),
+                fallbackFromProviderId: result.fallbackFromProviderId || null,
+                activity: result.activity
+              })}\n\n`
+            );
+          }
+        } catch (err) {
+          if (!res.writableEnded && !abortController.signal.aborted) {
+            const errPayload = {
+              error: err?.message || "Super Brain orchestration failed.",
+              errorCode: err?.errorCode || "PROVIDER_ERROR",
+              errorCategory: err?.errorCategory || "PROVIDER_UNAVAILABLE",
+              httpStatus: err?.statusCode || 502,
+              activity: latestActivity
+            };
+            res.write(`data: ${JSON.stringify(errPayload)}\n\n`);
+          }
+        } finally {
+          if (!res.writableEnded) {
+            res.end();
+          }
+        }
+        return;
       }
 
       if (req.method === "POST" && (pathname === "/v1/ai/plan" || pathname === "/v1/ai/generate")) {
@@ -208,6 +367,7 @@ export function createMyraaBackendServer(options = {}) {
           modelId: body.modelId,
           systemPrompt: body.systemPrompt,
           prompt: String(body.prompt || ""),
+          history: Array.isArray(body.history) ? body.history : [],
           jsonMode: pathname === "/v1/ai/plan" || Boolean(body.jsonMode),
           userId: authUser.uid,
           allowFallback: Boolean(body.allowFallback)
@@ -222,6 +382,7 @@ export function createMyraaBackendServer(options = {}) {
           modelId: body.modelId,
           systemPrompt: body.systemPrompt,
           prompt: String(body.prompt || ""),
+          history: Array.isArray(body.history) ? body.history : [],
           jsonMode: false,
           userId: authUser.uid,
           allowFallback: Boolean(body.allowFallback)

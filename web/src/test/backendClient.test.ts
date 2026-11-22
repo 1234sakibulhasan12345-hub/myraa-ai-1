@@ -27,7 +27,7 @@ describe("MyraaBackendClient", () => {
               requiresAccountId: false,
               hasAccountId: false,
               message: "Connected",
-              models: ["llama-3.3-70b-versatile"]
+              models: ["openai/gpt-oss-120b"]
             }
           ]
         }),
@@ -130,7 +130,7 @@ describe("MyraaBackendClient", () => {
         controller.enqueue(encoder.encode('data: {"delta":"MYRAA!"}\n\n'));
         controller.enqueue(
           encoder.encode(
-            'data: {"done":true,"providerId":"groq","modelId":"llama-3.3-70b-versatile","latencyMs":140}\n\n'
+            'data: {"done":true,"providerId":"groq","modelId":"openai/gpt-oss-120b","latencyMs":140}\n\n'
           )
         );
         controller.close();
