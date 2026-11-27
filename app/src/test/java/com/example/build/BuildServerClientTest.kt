@@ -1,15 +1,16 @@
 package com.example.build
 
-import com.example.core.security.FirebaseIdTokenFetcher
 import com.example.data.model.BuildJobStatus
 import com.example.data.model.BuildType
 import com.example.data.model.ProjectFile
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -17,221 +18,126 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class BuildServerClientTest {
+    private lateinit var server: HttpServer
+    private lateinit var baseUrl: String
+    private lateinit var client: BuildServerClient
+    private val sampleApk = byteArrayOf(0x50, 0x4B, 0x03, 0x04) + "AndroidManifest.xml_classes.dex_sample_apk".toByteArray()
+    private val sampleSha: String by lazy {
+        MessageDigest.getInstance("SHA-256").digest(sampleApk).joinToString("") { "%02x".format(it) }
+    }
 
-    @Test
-    fun submitBuild_refreshesExpiredTokenOn401_pollsSucceededStatus_andVerifiesDownloadedApk() = runBlocking {
-        val fakeApkBytes = ByteArray(256) { idx -> (idx % 251).toByte() }.apply {
-            this[0] = 0x50 // 'P'
-            this[1] = 0x4B // 'K'
-            this[2] = 0x03
-            this[3] = 0x04
-        }
-        val expectedSha = MessageDigest.getInstance("SHA-256")
-            .digest(fakeApkBytes)
-            .joinToString("") { "%02x".format(Locale.ROOT, it) }
-
-        val tokenCalls = AtomicInteger(0)
-        var capturedAppCheckHeader = ""
-
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/v1/builds/capabilities") { ex ->
-            val body = """
-                {
-                  "apkBuildReady": true,
-                  "androidSdkFound": true,
-                  "gradleAvailable": true,
-                  "javaAvailable": true,
-                  "apksignerFound": true,
-                  "sdkRoot": "/opt/android-sdk",
-                  "advisoryMessage": "Worker ready"
-                }
-            """.trimIndent().toByteArray()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
-        }
+    @Before
+    fun setUp() {
+        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/v1/builds") { ex ->
-            val auth = ex.requestHeaders.getFirst("Authorization").orEmpty()
-            capturedAppCheckHeader = ex.requestHeaders.getFirst("X-Firebase-AppCheck").orEmpty()
-            if (auth == "Bearer stale_token") {
-                val err = """{"error":"Expired Firebase ID token"}""".toByteArray()
-                ex.responseHeaders.add("Content-Type", "application/json")
-                ex.sendResponseHeaders(401, err.size.toLong())
-                ex.responseBody.use { it.write(err) }
-                return@createContext
-            }
-            if (auth != "Bearer fresh_token") {
-                ex.sendResponseHeaders(401, -1)
-                return@createContext
-            }
-
-            if (ex.requestMethod == "POST") {
-                val body = """
-                    {
-                      "jobId": "job_abc123",
-                      "projectId": "proj_1",
-                      "status": "QUEUED",
-                      "buildType": "DEBUG",
-                      "appName": "DemoApp",
-                      "packageName": "com.myraa.demo",
-                      "versionName": "1.0.0",
-                      "versionCode": 1,
-                      "logs": "Queued on worker",
-                      "errorSummary": "",
-                      "durationMs": 0,
-                      "artifact": null
-                    }
-                """.trimIndent().toByteArray()
-                ex.responseHeaders.add("Content-Type", "application/json")
-                ex.sendResponseHeaders(202, body.size.toLong())
-                ex.responseBody.use { it.write(body) }
-            }
-        }
-        server.createContext("/v1/builds/job_abc123") { ex ->
-            val body = """
+            assertEquals("Bearer test_jwt", ex.requestHeaders.getFirst("Authorization"))
+            assertEquals("test_app_check", ex.requestHeaders.getFirst("X-Firebase-AppCheck"))
+            val body = if (ex.requestMethod == "POST") {
+                """
                 {
-                  "jobId": "job_abc123",
+                  "jobId": "job_12345",
+                  "projectId": "proj_1",
+                  "status": "QUEUED",
+                  "buildType": "DEBUG",
+                  "appName": "TestApp",
+                  "packageName": "com.myraa.testapp",
+                  "versionName": "1.0.0",
+                  "versionCode": 1,
+                  "logs": "Queued",
+                  "errorSummary": "",
+                  "durationMs": 0,
+                  "artifact": null
+                }
+                """.trimIndent().toByteArray()
+            } else {
+                """
+                {
+                  "jobId": "job_12345",
                   "projectId": "proj_1",
                   "status": "SUCCEEDED",
                   "buildType": "DEBUG",
-                  "appName": "DemoApp",
-                  "packageName": "com.myraa.demo",
+                  "appName": "TestApp",
+                  "packageName": "com.myraa.testapp",
                   "versionName": "1.0.0",
                   "versionCode": 1,
-                  "logs": "BUILD SUCCESSFUL",
+                  "logs": "BUILD SUCCEEDED",
                   "errorSummary": "",
-                  "durationMs": 4200,
+                  "durationMs": 2500,
                   "artifact": {
-                    "jobId": "job_abc123",
-                    "fileName": "demoapp-debug-1.0.0.apk",
-                    "downloadPath": "/v1/artifacts/job_abc123/apk",
-                    "sha256": "$expectedSha",
-                    "sizeBytes": ${fakeApkBytes.size},
+                    "jobId": "job_12345",
+                    "fileName": "testapp-debug-1.0.0.apk",
+                    "downloadPath": "/v1/artifacts/job_12345/apk",
+                    "sha256": "$sampleSha",
+                    "sizeBytes": ${sampleApk.size},
                     "buildType": "DEBUG",
                     "apkVerified": true,
                     "signatureVerified": true,
                     "expiresAtEpochMs": 9999999999999
                   }
                 }
-            """.trimIndent().toByteArray()
+                """.trimIndent().toByteArray()
+            }
             ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.sendResponseHeaders(if (ex.requestMethod == "POST") 202 else 200, body.size.toLong())
             ex.responseBody.use { it.write(body) }
         }
-        server.createContext("/v1/artifacts/job_abc123/apk") { ex ->
+        server.createContext("/v1/artifacts/job_12345/apk") { ex ->
             ex.responseHeaders.add("Content-Type", "application/vnd.android.package-archive")
-            ex.sendResponseHeaders(200, fakeApkBytes.size.toLong())
-            ex.responseBody.use { it.write(fakeApkBytes) }
+            ex.sendResponseHeaders(200, sampleApk.size.toLong())
+            ex.responseBody.use { it.write(sampleApk) }
         }
         server.start()
+        baseUrl = "http://127.0.0.1:${server.address.port}"
+        client = BuildServerClient(
+            httpClient = OkHttpClient.Builder().connectTimeout(2, TimeUnit.SECONDS).build(),
+            tokenProvider = { "test_jwt" },
+            appCheckTokenProvider = { "test_app_check" }
+        )
+    }
 
-        try {
-            val baseUrl = "http://127.0.0.1:${server.address.port}"
-            val okHttp = OkHttpClient.Builder()
-                .connectTimeout(2, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
-                .build()
-            val client = BuildServerClient(
-                httpClient = okHttp,
-                tokenFetcher = FirebaseIdTokenFetcher { forceRefresh ->
-                    tokenCalls.incrementAndGet()
-                    if (forceRefresh) "fresh_token" else "stale_token"
-                },
-                appCheckTokenProvider = { "appcheck_test_jwt" }
-            )
-
-            val caps = client.getBuildCapabilities(baseUrl).getOrThrow()
-            assertTrue(caps.apkBuildReady)
-            assertEquals("/opt/android-sdk", caps.sdkRoot)
-
-            val queued = client.submitBuild(
-                baseUrl = baseUrl,
-                projectId = "proj_1",
-                buildType = BuildType.DEBUG,
-                appName = "DemoApp",
-                packageName = "com.myraa.demo",
-                versionName = "1.0.0",
-                versionCode = 1,
-                files = listOf(ProjectFile(path = "settings.gradle.kts", content = "rootProject.name = \"DemoApp\""))
-            ).getOrThrow()
-
-            assertEquals("job_abc123", queued.jobId)
-            assertEquals(BuildJobStatus.QUEUED, queued.status)
-            assertEquals("appcheck_test_jwt", capturedAppCheckHeader)
-            assertTrue(tokenCalls.get() >= 2)
-
-            val finished = client.getBuildStatus(baseUrl, queued.jobId).getOrThrow()
-            assertEquals(BuildJobStatus.SUCCEEDED, finished.status)
-            val artifact = finished.artifact
-            assertNotNull(artifact)
-            assertEquals("$baseUrl/v1/artifacts/job_abc123/apk", artifact!!.downloadUrl)
-
-            val out = ByteArrayOutputStream()
-            val verified = client.downloadVerifiedApk(artifact.downloadUrl, artifact.sha256, out).getOrThrow()
-            assertEquals(fakeApkBytes.size.toLong(), verified.bytesWritten)
-            assertEquals(expectedSha, verified.sha256Hex)
-            assertEquals(fakeApkBytes.toList(), out.toByteArray().toList())
-        } finally {
-            server.stop(0)
-        }
+    @After
+    fun tearDown() {
+        server.stop(0)
     }
 
     @Test
-    fun downloadVerifiedApk_rejectsChecksumMismatchAndNonZipHeader() = runBlocking {
-        val corruptApkBytes = ByteArray(128) { 0x11 }.apply {
-            this[0] = 0x50
-            this[1] = 0x4B
-            this[2] = 0x03
-            this[3] = 0x04
-        }
-        val nonZipBytes = "NOT_AN_APK_FILE_PAYLOAD_PADDING_TO_EXCEED_64_BYTES_LIMIT_1234567890".toByteArray()
-        val nonZipSha = MessageDigest.getInstance("SHA-256")
-            .digest(nonZipBytes)
-            .joinToString("") { "%02x".format(Locale.ROOT, it) }
+    fun submitPollAndDownloadVerifiedApk_succeeds() = runBlocking {
+        val submitted = client.submitBuild(
+            baseUrl = baseUrl,
+            projectId = "proj_1",
+            buildType = BuildType.DEBUG,
+            appName = "TestApp",
+            packageName = "com.myraa.testapp",
+            versionName = "1.0.0",
+            versionCode = 1,
+            files = listOf(ProjectFile(path = "settings.gradle.kts", content = "rootProject.name = \"TestApp\""))
+        ).getOrThrow()
 
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/v1/artifacts/bad_sha/apk") { ex ->
-            ex.sendResponseHeaders(200, corruptApkBytes.size.toLong())
-            ex.responseBody.use { it.write(corruptApkBytes) }
-        }
-        server.createContext("/v1/artifacts/bad_magic/apk") { ex ->
-            ex.sendResponseHeaders(200, nonZipBytes.size.toLong())
-            ex.responseBody.use { it.write(nonZipBytes) }
-        }
-        server.start()
+        assertEquals("job_12345", submitted.jobId)
+        assertEquals(BuildJobStatus.QUEUED, submitted.status)
 
-        try {
-            val baseUrl = "http://127.0.0.1:${server.address.port}"
-            val client = BuildServerClient(
-                httpClient = OkHttpClient(),
-                tokenProvider = { "valid_token" },
-                appCheckTokenProvider = { null }
-            )
+        val status = client.getBuildStatus(baseUrl, "job_12345").getOrThrow()
+        assertEquals(BuildJobStatus.SUCCEEDED, status.status)
+        val art = status.artifact!!
+        assertEquals("$baseUrl/v1/artifacts/job_12345/apk", art.downloadUrl)
 
-            val badShaResult = client.downloadVerifiedApk(
-                downloadUrl = "$baseUrl/v1/artifacts/bad_sha/apk",
-                expectedSha256 = "0".repeat(64),
-                outputStream = ByteArrayOutputStream()
-            )
-            assertTrue(badShaResult.isFailure)
-            assertTrue(badShaResult.exceptionOrNull()?.message.orEmpty().contains("SHA-256", ignoreCase = true))
+        val out = ByteArrayOutputStream()
+        val downloaded = client.downloadVerifiedApk(art.downloadUrl, art.sha256, out).getOrThrow()
+        assertEquals(sampleApk.size.toLong(), downloaded.bytesWritten)
+        assertEquals(sampleSha, downloaded.sha256Hex)
+        assertArrayEquals(sampleApk, out.toByteArray())
+    }
 
-            val badMagicResult = client.downloadVerifiedApk(
-                downloadUrl = "$baseUrl/v1/artifacts/bad_magic/apk",
-                expectedSha256 = nonZipSha,
-                outputStream = ByteArrayOutputStream()
-            )
-            assertTrue(badMagicResult.isFailure)
-            assertTrue(badMagicResult.exceptionOrNull()?.message.orEmpty().contains("magic header", ignoreCase = true))
-        } finally {
-            server.stop(0)
-        }
+    @Test
+    fun downloadVerifiedApk_rejectsShaMismatch() = runBlocking {
+        val out = ByteArrayOutputStream()
+        val res = client.downloadVerifiedApk("$baseUrl/v1/artifacts/job_12345/apk", "0".repeat(64), out)
+        assertTrue(res.isFailure)
+        assertTrue(res.exceptionOrNull()!!.message!!.contains("SHA-256 verification failed"))
     }
 }

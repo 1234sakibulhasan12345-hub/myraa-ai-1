@@ -8,9 +8,10 @@ import {
 import { createAiProviderRouter, PROVIDER_CONFIGS, ProviderCallError } from "./aiProviders.mjs";
 import { AuthError, createFirebaseAuthVerifier } from "./auth.mjs";
 import { BuildValidationError } from "./buildSecurity.mjs";
-import { createBuildQueueManager } from "./buildWorker.mjs";
+import { BuildWorkerUnavailableError, createBuildQueueManager } from "./buildWorker.mjs";
 import { createCorsHandler } from "./cors.mjs";
 import { VaultError } from "./providerKeyVault.mjs";
+import { createRemoteBuildWorkerClient, RemoteWorkerRequestError } from "./remoteBuildWorker.mjs";
 import { MyraaAppProjectStore, StudioStoreError } from "./appBuilder/MyraaAppProjectStore.mjs";
 import { MyraaAppGenerationTeam, sanitizeAiError } from "./appBuilder/MyraaAppGenerationTeam.mjs";
 import { MyraaAutoBuildRepair } from "./appBuilder/MyraaAutoBuildRepair.mjs";
@@ -52,6 +53,7 @@ export function createMyraaBackendServer(options = {}) {
   const verifyAuth = options.verifyAuth || createFirebaseAuthVerifier(options);
   const aiRouter = options.aiRouter || createAiProviderRouter(options);
   const buildManager = options.buildManager || createBuildQueueManager(options);
+  const remoteWorker = options.remoteWorker || createRemoteBuildWorkerClient(options);
   const appCheckRegistrar = options.appCheckRegistrar || createAppCheckRegistrar(options);
   const corsHandler = options.corsHandler || createCorsHandler(options);
   const masterOrchestrator =
@@ -74,6 +76,9 @@ export function createMyraaBackendServer(options = {}) {
       integrationEngine
     });
 
+  const shouldUseRemoteWorker = (req) =>
+    remoteWorker.isConfigured() && String(req.headers["x-myraa-worker-hop"] || "") !== "1";
+
   return http.createServer(async (req, res) => {
     const corsResult = corsHandler.handle(req, res);
     if (corsResult.isPreflight) {
@@ -93,6 +98,7 @@ export function createMyraaBackendServer(options = {}) {
           status: "ok",
           service: "myraa-super-brain-backend",
           appCheckAutoRegistrarConfigured: appCheckRegistrar.getStatus().configured,
+          buildWorkerConfigured: remoteWorker.isConfigured(),
           corsAllowlistCount: corsHandler.allowedOrigins.size,
           timestampEpochMs: Date.now()
         });
@@ -435,16 +441,24 @@ export function createMyraaBackendServer(options = {}) {
 
       if (req.method === "GET" && pathname === "/v1/builds") {
         const projectId = url.searchParams.get("projectId") || "";
+        if (shouldUseRemoteWorker(req)) {
+          const jobs = await remoteWorker.listJobsForUser(projectId, { headers: req.headers });
+          return sendJson(res, 200, { jobs });
+        }
         return sendJson(res, 200, { jobs: buildManager.listJobsForUser(authUser.uid, projectId) });
       }
 
       if (req.method === "GET" && pathname === "/v1/builds/capabilities") {
+        if (shouldUseRemoteWorker(req)) {
+          const remoteCaps = await remoteWorker.getCapabilities({ headers: req.headers });
+          return sendJson(res, 200, remoteCaps);
+        }
         return sendJson(res, 200, buildManager.getCapabilities());
       }
 
       if (req.method === "POST" && pathname === "/v1/builds") {
         const body = await readJsonBody(req);
-        const job = await buildManager.enqueueBuild({
+        const buildPayload = {
           userId: authUser.uid,
           projectId: String(body.projectId || "default"),
           buildType: body.buildType || "DEBUG",
@@ -454,12 +468,20 @@ export function createMyraaBackendServer(options = {}) {
           versionCode: body.versionCode || 1,
           runUnitTests: Boolean(body.runUnitTests),
           files: body.files
-        });
+        };
+        const job = shouldUseRemoteWorker(req)
+          ? await remoteWorker.enqueueBuild(buildPayload, { headers: req.headers })
+          : await buildManager.enqueueBuild(buildPayload);
         return sendJson(res, 202, job);
       }
 
       const buildMatch = pathname.match(/^\/v1\/builds\/([A-Za-z0-9_\-]+)$/);
       if (req.method === "GET" && buildMatch) {
+        if (shouldUseRemoteWorker(req)) {
+          const job = await remoteWorker.getJob(buildMatch[1], { headers: req.headers });
+          if (!job) return sendJson(res, 404, { error: "Build job not found." });
+          return sendJson(res, 200, job);
+        }
         const job = buildManager.getJob(buildMatch[1]);
         if (!job) return sendJson(res, 404, { error: "Build job not found." });
         if (job.userId !== authUser.uid) {
@@ -470,6 +492,19 @@ export function createMyraaBackendServer(options = {}) {
 
       const artifactMatch = pathname.match(/^\/v1\/artifacts\/([A-Za-z0-9_\-]+)\/apk$/);
       if (req.method === "GET" && artifactMatch) {
+        if (shouldUseRemoteWorker(req)) {
+          const remoteArt = await remoteWorker.downloadArtifact(artifactMatch[1], {
+            headers: req.headers
+          });
+          res.writeHead(remoteArt.statusCode || 200, {
+            "content-type": remoteArt.contentType,
+            "content-length": remoteArt.buffer.length,
+            "content-disposition": remoteArt.contentDisposition,
+            ...(remoteArt.sha256 ? { "x-artifact-sha256": remoteArt.sha256 } : {})
+          });
+          res.end(remoteArt.buffer);
+          return;
+        }
         const artifact = buildManager.getArtifactForDownload(artifactMatch[1]);
         if (!artifact) {
           return sendJson(res, 404, { error: "Verified APK artifact not found or build incomplete." });
@@ -661,7 +696,7 @@ export function createMyraaBackendServer(options = {}) {
       if (req.method === "POST" && studioBuildMatch) {
         const body = await readJsonBody(req);
         const project = studioStore.getProject(authUser.uid, studioBuildMatch[1]);
-        const job = await buildManager.enqueueBuild({
+        const buildPayload = {
           userId: authUser.uid,
           projectId: project.projectId,
           buildType: body.buildType || "DEBUG",
@@ -671,7 +706,10 @@ export function createMyraaBackendServer(options = {}) {
           versionCode: project.versionCode,
           runUnitTests: Boolean(body.runUnitTests),
           files: project.files.map((f) => ({ path: f.path, content: f.content }))
-        });
+        };
+        const job = shouldUseRemoteWorker(req)
+          ? await remoteWorker.enqueueBuild(buildPayload, { headers: req.headers })
+          : await buildManager.enqueueBuild(buildPayload);
         studioStore.recordBuildResult(authUser.uid, project.projectId, job, []);
         return sendJson(res, 202, { job });
       }
@@ -686,7 +724,9 @@ export function createMyraaBackendServer(options = {}) {
           projectId: studioBuildRepairMatch[1],
           buildType: body.buildType || "DEBUG",
           maxRepairAttempts: body.maxRepairAttempts ?? 2,
-          runUnitTests: Boolean(body.runUnitTests)
+          runUnitTests: Boolean(body.runUnitTests),
+          buildBackend: shouldUseRemoteWorker(req) ? remoteWorker : buildManager,
+          requestHeaders: req.headers
         });
         return sendJson(res, 200, outcome);
       }
@@ -695,10 +735,21 @@ export function createMyraaBackendServer(options = {}) {
         /^\/v1\/studio\/projects\/([A-Za-z0-9_\-]+)\/builds\/([A-Za-z0-9_\-]+)\/sync$/
       );
       if (req.method === "POST" && studioRecordBuildMatch) {
-        const job = buildManager.getJob(studioRecordBuildMatch[2]);
+        const body = await readJsonBody(req);
+        const targetProjectId = studioRecordBuildMatch[1];
+        const targetJobId = studioRecordBuildMatch[2];
+        let job = shouldUseRemoteWorker(req)
+          ? await remoteWorker.getJob(targetJobId, { headers: req.headers })
+          : buildManager.getJob(targetJobId);
+        if (!job && body?.job && typeof body.job === "object" && body.job.jobId === targetJobId) {
+          if (body.job.userId && body.job.userId !== authUser.uid) {
+            return sendJson(res, 403, { error: "Forbidden." });
+          }
+          job = { ...body.job, userId: authUser.uid, projectId: targetProjectId };
+        }
         if (!job) return sendJson(res, 404, { error: "Build job not found." });
         if (job.userId !== authUser.uid) return sendJson(res, 403, { error: "Forbidden." });
-        const updated = studioStore.recordBuildResult(authUser.uid, studioRecordBuildMatch[1], job);
+        const updated = studioStore.recordBuildResult(authUser.uid, targetProjectId, job);
         return sendJson(res, 200, { project: updated, job });
       }
 
@@ -749,6 +800,14 @@ export function createMyraaBackendServer(options = {}) {
       }
       if (err instanceof BuildValidationError) {
         return sendJson(res, 400, { error: err.message });
+      }
+      if (err instanceof BuildWorkerUnavailableError || err instanceof RemoteWorkerRequestError) {
+        return sendJson(res, err.statusCode, {
+          error: err.message,
+          errorCode: err.errorCode,
+          errorCategory: err.errorCategory,
+          ...(err.capabilities ? { capabilities: err.capabilities } : {})
+        });
       }
       if (err instanceof ProviderCallError) {
         return sendJson(res, err.statusCode, {

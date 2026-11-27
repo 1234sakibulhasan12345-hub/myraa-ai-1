@@ -75,7 +75,7 @@ export function createCorsHandler(options = {}) {
       res.setHeader("Vary", "Origin");
       if (allowed) {
         res.setHeader("Access-Control-Allow-Origin", normalized);
-        res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
         res.setHeader(
           "Access-Control-Allow-Headers",
           "Authorization, Content-Type, X-Firebase-AppCheck"

@@ -10,10 +10,16 @@ export class MyraaAutoBuildRepair {
     this.integrationEngine = integrationEngine || new MyraaProjectIntegrationEngine();
   }
 
-  async _waitForBuildCompletion(userId, jobId, timeoutMs = 260_000) {
+  async _waitForBuildCompletion(
+    userId,
+    jobId,
+    timeoutMs = 260_000,
+    buildBackend = this.buildManager,
+    requestHeaders = {}
+  ) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const job = this.buildManager.getJob(jobId);
+      const job = await buildBackend.getJob(jobId, { headers: requestHeaders });
       if (!job) {
         throw new Error(`Build job '${jobId}' disappeared during execution.`);
       }
@@ -93,26 +99,38 @@ ${fileSnippets}`,
     buildType = "DEBUG",
     maxRepairAttempts = 2,
     runUnitTests = false,
-    onProgress
+    onProgress,
+    buildBackend,
+    requestHeaders = {}
   }) {
+    const activeBackend = buildBackend || this.buildManager;
     const cappedRetries = Math.max(0, Math.min(3, Number(maxRepairAttempts ?? 2)));
     const repairHistory = [];
     let project = this.projectStore.getProject(userId, projectId);
 
     const runSingleBuild = async () => {
-      const queued = await this.buildManager.enqueueBuild({
-        userId,
-        projectId,
-        buildType,
-        appName: project.name,
-        packageName: project.packageName,
-        versionName: project.versionName,
-        versionCode: project.versionCode,
-        runUnitTests,
-        files: project.files.map((f) => ({ path: f.path, content: f.content }))
-      });
+      const queued = await activeBackend.enqueueBuild(
+        {
+          userId,
+          projectId,
+          buildType,
+          appName: project.name,
+          packageName: project.packageName,
+          versionName: project.versionName,
+          versionCode: project.versionCode,
+          runUnitTests,
+          files: project.files.map((f) => ({ path: f.path, content: f.content }))
+        },
+        { headers: requestHeaders }
+      );
       onProgress?.({ stage: "BUILDING", job: queued });
-      const finalJob = await this._waitForBuildCompletion(userId, queued.jobId);
+      const finalJob = await this._waitForBuildCompletion(
+        userId,
+        queued.jobId,
+        260_000,
+        activeBackend,
+        requestHeaders
+      );
       const parsedErrors =
         finalJob.status === "FAILED"
           ? parseGradleErrors(finalJob.logs + "\n" + (finalJob.errorSummary || ""))

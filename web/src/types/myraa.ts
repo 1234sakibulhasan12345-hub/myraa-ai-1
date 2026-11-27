@@ -491,15 +491,28 @@ export interface StudioProject {
 
 export interface BuildWorkerCapabilities {
   apkBuildReady: boolean;
+  workerMode?: "LOCAL_TOOLCHAIN" | "REMOTE_DOCKER_WORKER" | string;
+  executionTarget?: string;
+  workerUrlConfigured?: boolean;
+  workerReachable?: boolean;
   androidSdkFound: boolean;
   sdkRoot: string;
+  androidHome?: string;
+  androidSdkRoot?: string;
+  platformsFound?: boolean;
+  installedPlatforms?: string[];
+  buildToolsFound?: boolean;
+  installedBuildTools?: string[];
   gradleBin: string;
   gradleAvailable: boolean;
   javaAvailable: boolean;
+  apksignerBin?: string;
   apksignerFound: boolean;
   gradleOffline: boolean;
   maxConcurrentBuilds: number;
   buildTimeoutMs: number;
+  missingTools?: string[];
+  workerError?: string;
   advisoryMessage: string;
 }
 

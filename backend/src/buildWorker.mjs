@@ -12,6 +12,19 @@ import {
   validateProjectMetadata
 } from "./buildSecurity.mjs";
 
+export const CANONICAL_ANDROID_SDK_ROOT = "/opt/android-sdk";
+
+export class BuildWorkerUnavailableError extends Error {
+  constructor(message, capabilities = null) {
+    super(message);
+    this.name = "BuildWorkerUnavailableError";
+    this.statusCode = 503;
+    this.errorCode = "BUILD_WORKER_NOT_READY";
+    this.errorCategory = "CONFIGURATION_ERROR";
+    this.capabilities = capabilities;
+  }
+}
+
 function appendBoundedLog(job, line) {
   const clean = String(line || "");
   if (!clean) return;
@@ -39,6 +52,36 @@ async function dirExists(dirPath) {
   }
 }
 
+function isDirSync(dirPath) {
+  try {
+    return Boolean(dirPath) && fsSync.statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFileSync(filePath) {
+  try {
+    return Boolean(filePath) && fsSync.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function listSubdirsSync(parentDir) {
+  if (!isDirSync(parentDir)) return [];
+  try {
+    return fsSync
+      .readdirSync(parentDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort()
+      .reverse();
+  } catch {
+    return [];
+  }
+}
+
 async function findApkFiles(rootDir) {
   const found = [];
   if (!(await dirExists(rootDir))) return found;
@@ -58,7 +101,7 @@ async function findApkFiles(rootDir) {
   return found;
 }
 
-async function verifyZipMagicAndSha256(apkPath) {
+export async function verifyZipMagicAndSha256(apkPath) {
   const bytes = await fs.readFile(apkPath);
   if (bytes.length < 64) {
     throw new Error("APK file is empty or too small to be a valid Android package.");
@@ -72,8 +115,11 @@ async function verifyZipMagicAndSha256(apkPath) {
   if (!hasManifest) {
     throw new Error("Output APK archive does not contain AndroidManifest.xml.");
   }
+  if (!hasDex) {
+    throw new Error("Output APK archive does not contain compiled DEX bytecode (classes.dex).");
+  }
   const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
-  return { sizeBytes: bytes.length, sha256, hasDex };
+  return { sizeBytes: bytes.length, sha256, hasManifest, hasDex };
 }
 
 function runSubprocess({ command, args, cwd, env, timeoutMs, onLog }) {
@@ -113,24 +159,56 @@ function runSubprocess({ command, args, cwd, env, timeoutMs, onLog }) {
   });
 }
 
-function resolveDefaultSdkRoot(options, env) {
-  if (options.androidSdkRoot) return options.androidSdkRoot;
-  if (env.ANDROID_SDK_ROOT) return env.ANDROID_SDK_ROOT;
-  if (env.ANDROID_HOME) return env.ANDROID_HOME;
-  if (fsSync.existsSync("/opt/android/sdk")) return "/opt/android/sdk";
-  if (fsSync.existsSync("/opt/android-sdk")) return "/opt/android-sdk";
-  return "/opt/android/sdk";
+export function resolveDefaultSdkRoot(options = {}, env = process.env) {
+  const explicit = String(options.androidSdkRoot || "").trim();
+  if (explicit) return explicit;
+
+  const envSdkRoot = String(env.ANDROID_SDK_ROOT || "").trim();
+  const envAndroidHome = String(env.ANDROID_HOME || "").trim();
+  if (envSdkRoot && isDirSync(envSdkRoot)) return envSdkRoot;
+  if (envAndroidHome && isDirSync(envAndroidHome)) return envAndroidHome;
+
+  // Docker Build Worker canonical SDK location
+  if (isDirSync(CANONICAL_DOCKER_SDK_ROOT)) return CANONICAL_DOCKER_SDK_ROOT;
+  // Support hosts where ANDROID_SDK_ROOT / ANDROID_HOME wasn't exported but /opt/android/sdk exists
+  if (isDirSync("/opt/android/sdk")) return "/opt/android/sdk";
+
+  return envSdkRoot || envAndroidHome || CANONICAL_DOCKER_SDK_ROOT;
+}
+
+const CANONICAL_DOCKER_SDK_ROOT = CANONICAL_ANDROID_SDK_ROOT;
+
+function resolveApksignerBin(options, env, sdkRoot) {
+  const explicit = String(options.apksignerBin || env.APKSIGNER_BIN || "").trim();
+  if (explicit && isFileSync(explicit)) return explicit;
+
+  const buildToolsVersions = listSubdirsSync(path.join(sdkRoot, "build-tools"));
+  for (const version of buildToolsVersions) {
+    const candidate = path.join(sdkRoot, "build-tools", version, "apksigner");
+    if (isFileSync(candidate)) return candidate;
+  }
+
+  return explicit || path.join(sdkRoot, "build-tools", "36.0.0", "apksigner");
+}
+
+function resolveGradleBin(options, env) {
+  const explicit = String(options.gradleBin || env.GRADLE_BIN || "").trim();
+  if (explicit) return explicit;
+  if (isFileSync("/opt/gradle/gradle-9.3.1/bin/gradle")) {
+    return "/opt/gradle/gradle-9.3.1/bin/gradle";
+  }
+  return "gradle";
 }
 
 function isBinaryAvailable(binName, pathEnv = process.env.PATH || "") {
   if (!binName) return false;
   if (binName.includes(path.sep)) {
-    return fsSync.existsSync(binName);
+    return isFileSync(binName);
   }
   const dirs = String(pathEnv).split(path.delimiter).filter(Boolean);
   for (const dir of dirs) {
     const candidate = path.join(dir, binName);
-    if (fsSync.existsSync(candidate)) return true;
+    if (isFileSync(candidate)) return true;
   }
   return false;
 }
@@ -138,11 +216,8 @@ function isBinaryAvailable(binName, pathEnv = process.env.PATH || "") {
 export function createBuildQueueManager(options = {}) {
   const env = options.env || process.env;
   const sdkRoot = resolveDefaultSdkRoot(options, env);
-  const gradleBin = options.gradleBin || env.GRADLE_BIN || "gradle";
-  const apksignerBin =
-    options.apksignerBin ||
-    env.APKSIGNER_BIN ||
-    path.join(sdkRoot, "build-tools", "36.0.0", "apksigner");
+  const gradleBin = resolveGradleBin(options, env);
+  const apksignerBin = resolveApksignerBin(options, env, sdkRoot);
   const artifactDir = options.artifactDir || env.ARTIFACT_DIR || path.join(os.tmpdir(), "myraa-artifacts");
   const buildTimeoutMs = Number(options.buildTimeoutMs || env.BUILD_TIMEOUT_MS || 240_000);
   const artifactTtlMs = Number(options.artifactTtlMs || env.ARTIFACT_TTL_MS || 86_400_000);
@@ -152,6 +227,67 @@ export function createBuildQueueManager(options = {}) {
   const jobs = new Map();
   const pendingQueue = [];
   let activeCount = 0;
+
+  function getCapabilities() {
+    const pathEnv = env.PATH ?? process.env.PATH ?? "";
+    const sdkFound = isDirSync(sdkRoot);
+    const installedPlatforms = listSubdirsSync(path.join(sdkRoot, "platforms")).filter((name) =>
+      name.startsWith("android-")
+    );
+    const installedBuildTools = listSubdirsSync(path.join(sdkRoot, "build-tools"));
+    const platformsFound = installedPlatforms.length > 0;
+    const buildToolsFound = installedBuildTools.length > 0;
+    const gradleAvailable = isBinaryAvailable(gradleBin, pathEnv);
+    const javaHome = String(env.JAVA_HOME || "").trim();
+    const javaAvailable =
+      Boolean(javaHome && isDirSync(javaHome) && isFileSync(path.join(javaHome, "bin", "java"))) ||
+      isBinaryAvailable("java", pathEnv);
+    const apksignerFound = isFileSync(apksignerBin);
+
+    const missingTools = [];
+    if (!javaAvailable) missingTools.push("Java JDK (java / JAVA_HOME)");
+    if (!sdkFound) missingTools.push(`Android SDK (${sdkRoot})`);
+    if (sdkFound && !platformsFound) missingTools.push(`Android SDK Platforms (${sdkRoot}/platforms/android-*)`);
+    if (sdkFound && !buildToolsFound) missingTools.push(`Android Build Tools (${sdkRoot}/build-tools)`);
+    if (!gradleAvailable) missingTools.push(`Gradle (${gradleBin})`);
+    if (!apksignerFound) missingTools.push(`apksigner (${apksignerBin})`);
+
+    const apkBuildReady =
+      sdkFound &&
+      platformsFound &&
+      buildToolsFound &&
+      gradleAvailable &&
+      javaAvailable &&
+      apksignerFound;
+
+    return {
+      apkBuildReady,
+      workerMode: "LOCAL_TOOLCHAIN",
+      executionTarget: "local",
+      workerUrlConfigured: false,
+      workerReachable: true,
+      androidSdkFound: sdkFound,
+      sdkRoot,
+      androidHome: sdkRoot,
+      androidSdkRoot: sdkRoot,
+      platformsFound,
+      installedPlatforms,
+      buildToolsFound,
+      installedBuildTools,
+      gradleBin,
+      gradleAvailable,
+      javaAvailable,
+      apksignerBin,
+      apksignerFound,
+      gradleOffline,
+      maxConcurrentBuilds,
+      buildTimeoutMs,
+      missingTools,
+      advisoryMessage: apkBuildReady
+        ? `Docker/Android build toolchain verified at ${sdkRoot} (JDK, Gradle, Platforms: ${installedPlatforms.join(", ")}, Build-Tools: ${installedBuildTools.join(", ")}, apksigner).`
+        : `Android build toolchain incomplete on this host (missing: ${missingTools.join("; ")}). Deploy backend/Dockerfile (render.worker.yaml) with ANDROID_HOME=/opt/android-sdk and configure BUILD_WORKER_URL.`
+    };
+  }
 
   async function enqueueBuild({
     userId,
@@ -182,6 +318,12 @@ export function createBuildQueueManager(options = {}) {
     validateProjectMetadata({ appName, packageName, versionName, versionCode });
     const sanitizedFiles = inspectBuildFiles(files);
 
+    // Preflight verify Java, Android SDK, Platforms, Build Tools, Gradle & apksigner BEFORE accepting the build job
+    const caps = getCapabilities();
+    if (!caps.apkBuildReady) {
+      throw new BuildWorkerUnavailableError(caps.advisoryMessage, caps);
+    }
+
     const jobId = `job_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const now = Date.now();
     const job = {
@@ -195,7 +337,9 @@ export function createBuildQueueManager(options = {}) {
       versionCode: Number(versionCode),
       runUnitTests: Boolean(runUnitTests),
       status: "QUEUED",
-      logs: [`[${new Date(now).toISOString()}] Job ${jobId} queued (${normalizedBuildType}).`],
+      logs: [
+        `[${new Date(now).toISOString()}] Job ${jobId} queued (${normalizedBuildType}). Verified SDK at ${sdkRoot}.`
+      ],
       errorSummary: "",
       parsedErrors: [],
       createdAtEpochMs: now,
@@ -234,8 +378,9 @@ export function createBuildQueueManager(options = {}) {
       job.status = "PREPARING_WORKSPACE";
       appendBoundedLog(job, `Prepared isolated workspace: ${workDir}`);
 
-      if (!(await dirExists(sdkRoot))) {
-        throw new Error(`Android SDK not found on build server at '${sdkRoot}'.`);
+      const caps = getCapabilities();
+      if (!caps.apkBuildReady) {
+        throw new Error(caps.advisoryMessage);
       }
 
       for (const file of job._sanitizedFiles) {
@@ -244,16 +389,21 @@ export function createBuildQueueManager(options = {}) {
         await fs.writeFile(resolvedTarget, file.content, "utf8");
       }
 
-      // Write clean server-controlled local.properties
+      // Write server-controlled local.properties inside the isolated workspace ONLY using verified SDK path
+      const normalizedSdkDir = sdkRoot.replace(/\\/g, "/");
       await fs.writeFile(
         path.join(workDir, "local.properties"),
-        `sdk.dir=${sdkRoot.replace(/\\/g, "/")}\n`,
+        `sdk.dir=${normalizedSdkDir}\n`,
         "utf8"
+      );
+      appendBoundedLog(
+        job,
+        `Configured Gradle SDK discovery (ANDROID_HOME=${sdkRoot}, ANDROID_SDK_ROOT=${sdkRoot}, local.properties sdk.dir=${normalizedSdkDir}).`
       );
 
       // Build sanitized child environment — strip ALL external AI keys & host secrets
       const sanitizedEnv = {
-        PATH: env.PATH || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        PATH: env.PATH || process.env.PATH || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         HOME: env.HOME || os.homedir(),
         JAVA_HOME: env.JAVA_HOME || "",
         ANDROID_SDK_ROOT: sdkRoot,
@@ -299,33 +449,35 @@ export function createBuildQueueManager(options = {}) {
         throw new Error("Gradle completed without producing an .apk artifact.");
       }
 
-      const { sizeBytes, sha256, hasDex } = await verifyZipMagicAndSha256(preferred);
+      const { sizeBytes, sha256, hasManifest, hasDex } = await verifyZipMagicAndSha256(preferred);
       appendBoundedLog(
         job,
-        `Verified APK structure: bytes=${sizeBytes}, sha256=${sha256}, hasDex=${hasDex}`
+        `Verified APK structure: bytes=${sizeBytes}, sha256=${sha256}, hasManifest=${hasManifest}, hasDex=${hasDex}`
       );
 
-      let signatureVerified = false;
-      if (await fileExists(apksignerBin)) {
-        const sigRes = await runSubprocess({
-          command: apksignerBin,
-          args: ["verify", "--print-certs", preferred],
-          cwd: workDir,
-          env: sanitizedEnv,
-          timeoutMs: 15_000,
-          onLog: (line) => appendBoundedLog(job, `[apksigner] ${line}`)
-        });
-        signatureVerified = sigRes.exitCode === 0;
-        if (!signatureVerified && job.buildType === "RELEASE") {
-          throw new Error("Release APK failed apksigner verification.");
-        }
+      if (!(await fileExists(apksignerBin))) {
+        throw new Error(`apksigner binary unavailable at '${apksignerBin}'.`);
+      }
+
+      const sigRes = await runSubprocess({
+        command: apksignerBin,
+        args: ["verify", "--print-certs", preferred],
+        cwd: workDir,
+        env: sanitizedEnv,
+        timeoutMs: 15_000,
+        onLog: (line) => appendBoundedLog(job, `[apksigner] ${line}`)
+      });
+      const signatureVerified = sigRes.exitCode === 0;
+      if (!signatureVerified) {
+        throw new Error(`APK failed apksigner verification (exit code ${sigRes.exitCode}).`);
       }
 
       await fs.mkdir(artifactDir, { recursive: true });
-      const safeFileSlug = job.appName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "") || "myraa-app";
+      const safeFileSlug =
+        job.appName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "myraa-app";
       const fileName = `${safeFileSlug}-${job.buildType.toLowerCase()}-${job.versionName}.apk`;
       const storedApkPath = path.join(artifactDir, `${job.jobId}.apk`);
       await fs.copyFile(preferred, storedApkPath);
@@ -383,30 +535,6 @@ export function createBuildQueueManager(options = {}) {
       out.push(serializeJob(job));
     }
     return out.sort((a, b) => b.createdAtEpochMs - a.createdAtEpochMs);
-  }
-
-  function getCapabilities() {
-    const pathEnv = env.PATH || process.env.PATH || "";
-    const sdkFound = fsSync.existsSync(sdkRoot);
-    const gradleAvailable = isBinaryAvailable(gradleBin, pathEnv);
-    const javaAvailable = Boolean(env.JAVA_HOME && fsSync.existsSync(env.JAVA_HOME)) || isBinaryAvailable("java", pathEnv);
-    const apksignerFound = fsSync.existsSync(apksignerBin);
-    const apkBuildReady = sdkFound && gradleAvailable && javaAvailable;
-    return {
-      apkBuildReady,
-      androidSdkFound: sdkFound,
-      sdkRoot,
-      gradleBin,
-      gradleAvailable,
-      javaAvailable,
-      apksignerFound,
-      gradleOffline,
-      maxConcurrentBuilds,
-      buildTimeoutMs,
-      advisoryMessage: apkBuildReady
-        ? "Android SDK, JDK, and Gradle worker are ready for real APK compilation."
-        : "This backend host is running without Android SDK / Gradle installed (standard Render Node free tier). Deploy backend/Dockerfile as a Docker build worker to compile APKs."
-    };
   }
 
   function serializeJob(job) {

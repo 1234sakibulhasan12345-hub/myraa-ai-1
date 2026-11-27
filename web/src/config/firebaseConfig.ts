@@ -1,5 +1,6 @@
 export interface MyraaWebRuntimeConfig {
   backendUrl: string;
+  buildWorkerUrl: string;
   androidApkUrl: string;
   recaptchaEnterpriseSiteKey: string;
   firebase: {
@@ -48,17 +49,29 @@ export function validateBackendUrl(raw: string): string | null {
   }
 }
 
+export function validateOptionalWorkerUrl(raw: string): string | null {
+  const cleaned = normalizeBackendUrl(raw);
+  if (!cleaned) return null;
+  return validateBackendUrl(cleaned);
+}
+
 export function loadWebRuntimeConfig(): MyraaWebRuntimeConfig {
   const env = import.meta.env;
   const savedBackendOverride =
     typeof window !== "undefined" ? window.localStorage.getItem("myraa_web_backend_url") : null;
+  const savedWorkerOverride =
+    typeof window !== "undefined" ? window.localStorage.getItem("myraa_web_build_worker_url") : null;
 
   const backendCandidate = normalizeBackendUrl(
     savedBackendOverride || env.VITE_MYRAA_BACKEND_URL || DEFAULT_BACKEND_URL
   );
+  const workerCandidate = normalizeBackendUrl(
+    savedWorkerOverride !== null ? savedWorkerOverride : env.VITE_MYRAA_BUILD_WORKER_URL || ""
+  );
 
   return {
     backendUrl: backendCandidate || DEFAULT_BACKEND_URL,
+    buildWorkerUrl: workerCandidate,
     androidApkUrl: String(env.VITE_ANDROID_APK_URL || "").trim(),
     recaptchaEnterpriseSiteKey: String(
       env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY || DEFAULT_RECAPTCHA_ENTERPRISE_SITE_KEY

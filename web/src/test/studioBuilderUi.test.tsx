@@ -211,4 +211,102 @@ describe("MYRAA AI Studio Web UI", () => {
       );
     });
   });
+
+  it("routes APK capabilities, build submission, polling, and APK download to dedicated Docker Worker URL while syncing to main backend", async () => {
+    const backendUrl = "https://myraa-super-brain-backend.onrender.com";
+    const workerUrl = "https://myraa-apk-build-worker.onrender.com";
+
+    vi.spyOn(backendClient, "listStudioProjects").mockResolvedValue([SAMPLE_SUMMARY]);
+    vi.spyOn(backendClient, "getStudioProject").mockResolvedValue(SAMPLE_PROJECT);
+    const capsSpy = vi.spyOn(backendClient, "fetchBuildCapabilities").mockResolvedValue({
+      apkBuildReady: true,
+      workerMode: "REMOTE_DOCKER_WORKER",
+      executionTarget: workerUrl,
+      workerUrlConfigured: true,
+      workerReachable: true,
+      androidSdkFound: true,
+      sdkRoot: "/opt/android-sdk",
+      androidHome: "/opt/android-sdk",
+      androidSdkRoot: "/opt/android-sdk",
+      platformsFound: true,
+      buildToolsFound: true,
+      gradleBin: "/opt/gradle/gradle-9.3.1/bin/gradle",
+      gradleAvailable: true,
+      javaAvailable: true,
+      apksignerFound: true,
+      gradleOffline: false,
+      maxConcurrentBuilds: 2,
+      buildTimeoutMs: 240000,
+      advisoryMessage: "Docker worker ready at /opt/android-sdk."
+    });
+
+    const completedJob = {
+      jobId: "job_docker_001",
+      userId: "studio_user_1",
+      projectId: "studio_proj_1",
+      buildType: "DEBUG",
+      appName: "PulseChat",
+      packageName: "com.myraa.pulsechat",
+      versionName: "1.0.0",
+      versionCode: 1,
+      status: "SUCCEEDED",
+      logs: "BUILD SUCCEEDED",
+      errorSummary: "",
+      createdAtEpochMs: Date.now(),
+      durationMs: 4200,
+      artifact: {
+        jobId: "job_docker_001",
+        fileName: "pulsechat-debug-1.0.0.apk",
+        downloadPath: "/v1/artifacts/job_docker_001/apk",
+        sha256: "b".repeat(64),
+        sizeBytes: 312000,
+        buildType: "DEBUG",
+        apkVerified: true,
+        signatureVerified: true,
+        expiresAtEpochMs: Date.now() + 86400000
+      }
+    };
+
+    const startDirectSpy = vi
+      .spyOn(backendClient, "startDirectWorkerBuild")
+      .mockResolvedValue({ ...completedJob, status: "QUEUED", artifact: null });
+    const pollSpy = vi
+      .spyOn(backendClient, "pollBuildJob")
+      .mockResolvedValue(completedJob);
+    const syncSpy = vi
+      .spyOn(backendClient, "syncStudioBuildResult")
+      .mockResolvedValue({ project: SAMPLE_PROJECT, job: completedJob });
+
+    render(
+      <StudioBuilderPage
+        backendUrl={backendUrl}
+        buildWorkerUrl={workerUrl}
+        onSaveBuildWorkerUrl={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(capsSpy).toHaveBeenCalledWith(workerUrl);
+      expect(screen.getByText("/opt/android-sdk")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Build Debug APK/i }));
+
+    await waitFor(
+      () => {
+        expect(startDirectSpy).toHaveBeenCalledWith(
+          workerUrl,
+          expect.objectContaining({ projectId: "studio_proj_1", appName: "PulseChat" })
+        );
+        expect(pollSpy).toHaveBeenCalledWith(workerUrl, "job_docker_001");
+        expect(syncSpy).toHaveBeenCalledWith(
+          backendUrl,
+          "studio_proj_1",
+          "job_docker_001",
+          completedJob
+        );
+      },
+      { timeout: 4000 }
+    );
+  });
 });

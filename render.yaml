@@ -29,3 +29,5 @@ services:
         generateValue: true
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
+      - key: BUILD_WORKER_URL
+        sync: false

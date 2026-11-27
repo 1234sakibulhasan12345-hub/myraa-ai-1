@@ -1181,6 +1181,48 @@ export class MyraaBackendClient {
     return finalResult;
   }
 
+  async startDirectWorkerBuild(
+    workerBaseUrl: string,
+    payload: {
+      projectId: string;
+      buildType?: "DEBUG" | "RELEASE";
+      appName: string;
+      packageName: string;
+      versionName?: string;
+      versionCode?: number;
+      runUnitTests?: boolean;
+      files: Array<{ path: string; content: string }>;
+    }
+  ): Promise<StudioBuildJob> {
+    const clean = this.assertValidUrl(workerBaseUrl);
+    const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
+      `${clean}/v1/builds`,
+      (bearer, appCheck) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${bearer}`,
+          ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
+        },
+        body: JSON.stringify({
+          projectId: payload.projectId,
+          buildType: payload.buildType || "DEBUG",
+          appName: payload.appName,
+          packageName: payload.packageName,
+          versionName: payload.versionName || "1.0.0",
+          versionCode: payload.versionCode || 1,
+          runUnitTests: Boolean(payload.runUnitTests),
+          files: payload.files
+        })
+      })
+    );
+    return this.parseJsonOrThrow<StudioBuildJob>(
+      response,
+      "Failed to dispatch APK build to Docker Build Worker",
+      tokenRefreshedOnRetry
+    );
+  }
+
   async startStudioBuild(
     baseUrl: string,
     projectId: string,
@@ -1232,7 +1274,8 @@ export class MyraaBackendClient {
   async syncStudioBuildResult(
     baseUrl: string,
     projectId: string,
-    jobId: string
+    jobId: string,
+    externalJob?: StudioBuildJob
   ): Promise<{ project: StudioProject; job: StudioBuildJob }> {
     const clean = this.assertValidUrl(baseUrl);
     const { response, tokenRefreshedOnRetry } = await this.fetchWithAuthRetry(
@@ -1244,7 +1287,7 @@ export class MyraaBackendClient {
           Authorization: `Bearer ${bearer}`,
           ...(appCheck ? { "X-Firebase-AppCheck": appCheck } : {})
         },
-        body: "{}"
+        body: JSON.stringify(externalJob ? { job: externalJob } : {})
       })
     );
     return this.parseJsonOrThrow<{ project: StudioProject; job: StudioBuildJob }>(

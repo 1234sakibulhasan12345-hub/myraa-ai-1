@@ -17,6 +17,7 @@ import {
   Trash2,
   Wrench
 } from "lucide-react";
+import { normalizeBackendUrl, validateOptionalWorkerUrl } from "../config/firebaseConfig";
 import { backendClient } from "../services/backendClient";
 import type {
   BuildWorkerCapabilities,
@@ -31,12 +32,24 @@ import { StudioTeamTimeline } from "../components/StudioTeamTimeline";
 
 interface StudioBuilderPageProps {
   backendUrl: string;
+  buildWorkerUrl?: string;
+  onSaveBuildWorkerUrl?: (newUrl: string) => Promise<void>;
 }
 
-export function StudioBuilderPage({ backendUrl }: StudioBuilderPageProps) {
+export function StudioBuilderPage({
+  backendUrl,
+  buildWorkerUrl = "",
+  onSaveBuildWorkerUrl
+}: StudioBuilderPageProps) {
+  const effectiveBuildUrl = normalizeBackendUrl(buildWorkerUrl || backendUrl);
+  const usesDedicatedWorker = Boolean(
+    buildWorkerUrl && normalizeBackendUrl(buildWorkerUrl) !== normalizeBackendUrl(backendUrl)
+  );
+
   const [projects, setProjects] = useState<StudioProjectSummary[]>([]);
   const [activeProject, setActiveProject] = useState<StudioProject | null>(null);
   const [capabilities, setCapabilities] = useState<BuildWorkerCapabilities | null>(null);
+  const [workerUrlDraft, setWorkerUrlDraft] = useState(buildWorkerUrl);
 
   const [selectedPath, setSelectedPath] = useState<string>("");
   const [editorContent, setEditorContent] = useState<string>("");
@@ -87,12 +100,40 @@ export function StudioBuilderPage({ backendUrl }: StudioBuilderPageProps) {
     }
   };
 
+  const refreshBuildCapabilities = async (targetBuildUrl = effectiveBuildUrl) => {
+    try {
+      const caps = await backendClient.fetchBuildCapabilities(targetBuildUrl);
+      setCapabilities(caps);
+    } catch (err) {
+      setCapabilities({
+        apkBuildReady: false,
+        workerMode: usesDedicatedWorker ? "REMOTE_DOCKER_WORKER" : "LOCAL_TOOLCHAIN",
+        executionTarget: targetBuildUrl,
+        workerUrlConfigured: usesDedicatedWorker,
+        workerReachable: false,
+        androidSdkFound: false,
+        sdkRoot: "/opt/android-sdk",
+        gradleBin: "/opt/gradle/gradle-9.3.1/bin/gradle",
+        gradleAvailable: false,
+        javaAvailable: false,
+        apksignerFound: false,
+        gradleOffline: false,
+        maxConcurrentBuilds: 0,
+        buildTimeoutMs: 240_000,
+        advisoryMessage:
+          err instanceof Error
+            ? `Unable to reach build worker (${targetBuildUrl}): ${err.message}`
+            : `Unable to reach build worker (${targetBuildUrl}).`
+      });
+    }
+  };
+
   const loadWorkspace = async (selectId?: string) => {
     setErrorMessage("");
     try {
       const [list, caps] = await Promise.all([
         backendClient.listStudioProjects(backendUrl),
-        backendClient.fetchBuildCapabilities(backendUrl).catch(() => null)
+        backendClient.fetchBuildCapabilities(effectiveBuildUrl).catch(() => null)
       ]);
       setProjects(list);
       if (caps) setCapabilities(caps);
@@ -112,8 +153,12 @@ export function StudioBuilderPage({ backendUrl }: StudioBuilderPageProps) {
   };
 
   useEffect(() => {
+    setWorkerUrlDraft(buildWorkerUrl);
+  }, [buildWorkerUrl]);
+
+  useEffect(() => {
     void loadWorkspace();
-  }, [backendUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [backendUrl, effectiveBuildUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -307,22 +352,33 @@ export function StudioBuilderPage({ backendUrl }: StudioBuilderPageProps) {
     setIsBuilding(true);
     setRepairAttempts([]);
     try {
-      let current = await backendClient.startStudioBuild(backendUrl, activeProject.projectId, {
-        buildType: "DEBUG"
-      });
+      let current = usesDedicatedWorker
+        ? await backendClient.startDirectWorkerBuild(effectiveBuildUrl, {
+            projectId: activeProject.projectId,
+            buildType: "DEBUG",
+            appName: activeProject.name,
+            packageName: activeProject.packageName,
+            versionName: activeProject.versionName,
+            versionCode: activeProject.versionCode,
+            files: activeProject.files.map((f) => ({ path: f.path, content: f.content }))
+          })
+        : await backendClient.startStudioBuild(backendUrl, activeProject.projectId, {
+            buildType: "DEBUG"
+          });
       setActiveJob(current);
 
       const deadline = Date.now() + 260_000;
       while (current.status !== "SUCCEEDED" && current.status !== "FAILED" && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 1400));
-        current = await backendClient.pollBuildJob(backendUrl, current.jobId);
+        current = await backendClient.pollBuildJob(effectiveBuildUrl, current.jobId);
         setActiveJob(current);
       }
 
       const synced = await backendClient.syncStudioBuildResult(
         backendUrl,
         activeProject.projectId,
-        current.jobId
+        current.jobId,
+        usesDedicatedWorker ? current : undefined
       );
       setActiveProject(synced.project);
       setStatusMessage(
@@ -368,7 +424,8 @@ export function StudioBuilderPage({ backendUrl }: StudioBuilderPageProps) {
     else setIsExportingZip(true);
     setErrorMessage("");
     try {
-      const res = await backendClient.downloadBinaryWithAuth(backendUrl, downloadPath, fileName);
+      const targetHost = kind === "apk" ? effectiveBuildUrl : backendUrl;
+      const res = await backendClient.downloadBinaryWithAuth(targetHost, downloadPath, fileName);
       const url = URL.createObjectURL(res.blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -384,6 +441,25 @@ export function StudioBuilderPage({ backendUrl }: StudioBuilderPageProps) {
       setIsDownloadingApk(false);
       setIsExportingZip(false);
     }
+  };
+
+  const handleApplyWorkerOverride = async () => {
+    const clean = normalizeBackendUrl(workerUrlDraft);
+    const errMsg = validateOptionalWorkerUrl(clean);
+    if (errMsg) {
+      setErrorMessage(errMsg);
+      return;
+    }
+    setErrorMessage("");
+    if (onSaveBuildWorkerUrl) {
+      await onSaveBuildWorkerUrl(clean);
+    }
+    await refreshBuildCapabilities(clean || backendUrl);
+    setStatusMessage(
+      clean
+        ? `Studio build target updated to Docker Worker: ${clean}`
+        : `Cleared Docker Worker override — using Backend Server (${backendUrl}).`
+    );
   };
 
   const latestBuildErrors =
@@ -468,13 +544,41 @@ export function StudioBuilderPage({ backendUrl }: StudioBuilderPageProps) {
           </div>
         </div>
 
-        {/* Truthful Build Capabilities Status */}
+        {/* Truthful Build Capabilities Status & Docker Worker Routing */}
         {capabilities && (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", fontSize: "0.8rem" }}>
-            <span className={`badge ${capabilities.apkBuildReady ? "badge-teal" : "badge-amber"}`}>
-              {capabilities.apkBuildReady ? "GRADLE + ANDROID SDK READY" : "DOCKER BUILD WORKER REQUIRED FOR APK"}
-            </span>
-            <span style={{ color: "var(--text-secondary)" }}>{capabilities.advisoryMessage}</span>
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.8rem" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <span className={`badge ${capabilities.apkBuildReady ? "badge-teal" : "badge-amber"}`}>
+                  {capabilities.apkBuildReady ? "GRADLE + ANDROID SDK READY" : "DOCKER BUILD WORKER REQUIRED FOR APK"}
+                </span>
+                <span style={{ color: "var(--text-secondary)" }}>
+                  Target: <code className="inline-code">{capabilities.executionTarget && capabilities.executionTarget !== "local" ? capabilities.executionTarget : effectiveBuildUrl}</code> • SDK: <code className="inline-code">{capabilities.sdkRoot}</code>
+                </span>
+              </div>
+              <span style={{ color: "var(--text-secondary)" }}>{capabilities.advisoryMessage}</span>
+            </div>
+
+            {onSaveBuildWorkerUrl && (
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <input
+                  aria-label="Docker Build Worker HTTPS URL"
+                  className="input-control"
+                  style={{ flex: 1, minWidth: "240px", padding: "6px 10px", fontSize: "0.78rem" }}
+                  placeholder="Optional Docker Build Worker URL (e.g. https://myraa-apk-build-worker.onrender.com)"
+                  value={workerUrlDraft}
+                  onChange={(e) => setWorkerUrlDraft(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ minHeight: "32px", padding: "4px 10px", fontSize: "0.78rem" }}
+                  onClick={() => void handleApplyWorkerOverride()}
+                >
+                  Apply Worker URL
+                </button>
+              </div>
+            )}
           </div>
         )}
 

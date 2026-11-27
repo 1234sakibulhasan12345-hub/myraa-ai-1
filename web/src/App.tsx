@@ -80,6 +80,7 @@ export function App() {
   const [activePage, setActivePage] = useState<NavPageId>("dashboard");
 
   const [backendUrl, setBackendUrl] = useState<string>(initialRuntime.backendUrl);
+  const [buildWorkerUrl, setBuildWorkerUrl] = useState<string>(initialRuntime.buildWorkerUrl);
   const [workspace, setWorkspace] = useState<UserWorkspaceProfile | null>(null);
   const [language, setLanguage] = useState<BrainLanguage>("AUTO");
   const [routingPolicy, setRoutingPolicy] = useState<RoutingPolicy>("AUTO_BALANCED");
@@ -562,6 +563,18 @@ export function App() {
     await refreshBackendAndProviders(clean);
   };
 
+  const handleSaveBuildWorkerUrl = async (newWorkerUrl: string) => {
+    const clean = normalizeBackendUrl(newWorkerUrl);
+    setBuildWorkerUrl(clean);
+    if (typeof window !== "undefined") {
+      if (clean) {
+        window.localStorage.setItem("myraa_web_build_worker_url", clean);
+      } else {
+        window.localStorage.removeItem("myraa_web_build_worker_url");
+      }
+    }
+  };
+
   const handleChangeLanguage = (lang: BrainLanguage) => {
     setLanguage(lang);
     if (user) {
@@ -660,7 +673,11 @@ export function App() {
       )}
 
       {activePage === "studio" && (
-        <StudioBuilderPage backendUrl={backendUrl} />
+        <StudioBuilderPage
+          backendUrl={backendUrl}
+          buildWorkerUrl={buildWorkerUrl}
+          onSaveBuildWorkerUrl={handleSaveBuildWorkerUrl}
+        />
       )}
 
       {activePage === "voice" && (
@@ -745,10 +762,12 @@ export function App() {
       {activePage === "settings" && (
         <SettingsPage
           backendUrl={backendUrl}
+          buildWorkerUrl={buildWorkerUrl}
           language={language}
           routingPolicy={routingPolicy}
           androidApkUrl={initialRuntime.androidApkUrl}
           onSaveBackendUrl={handleSaveBackendUrl}
+          onSaveBuildWorkerUrl={handleSaveBuildWorkerUrl}
           onChangeLanguage={handleChangeLanguage}
           onChangeRoutingPolicy={handleChangeRoutingPolicy}
         />

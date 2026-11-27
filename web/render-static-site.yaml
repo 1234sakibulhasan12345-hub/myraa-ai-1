@@ -24,6 +24,8 @@ services:
     envVars:
       - key: VITE_MYRAA_BACKEND_URL
         value: https://myraa-super-brain-backend.onrender.com
+      - key: VITE_MYRAA_BUILD_WORKER_URL
+        sync: false
       - key: VITE_FIREBASE_AUTH_DOMAIN
         value: gen-lang-client-0645829429.firebaseapp.com
       - key: VITE_FIREBASE_PROJECT_ID
