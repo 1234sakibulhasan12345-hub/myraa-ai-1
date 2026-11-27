@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -13,6 +14,7 @@ import {
   resolveDefaultSdkRoot
 } from "../src/buildWorker.mjs";
 import { createMyraaBackendServer } from "../src/server.mjs";
+import { createMyraaWorkerServer } from "../src/workerServer.mjs";
 
 function makeEmulatorJwt(uid) {
   const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
@@ -50,6 +52,87 @@ test("resolveDefaultSdkRoot defaults to /opt/android-sdk when explicit env is ab
   assert.equal(caps.androidSdkRoot, "/opt/android-sdk");
   assert.equal(caps.apkBuildReady, false);
   assert.ok(caps.missingTools.length >= 3);
+});
+
+test("Dedicated workerServer.mjs starts independently, identifies as myraa-apk-build-worker, and matches Dockerfile CMD", async () => {
+  const dockerfile = await fs.readFile(new URL("../Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /CMD\s+\[\s*"node"\s*,\s*"src\/workerServer\.mjs"\s*\]/);
+  assert.doesNotMatch(dockerfile, /CMD\s+\[\s*"node"\s*,\s*"src\/server\.mjs"\s*\]/);
+
+  // Boot the real CLI process using exact Dockerfile CMD relative entrypoint (node src/workerServer.mjs)
+  const backendDir = path.resolve(new URL("..", import.meta.url).pathname);
+  const chosenPort = 18080 + Math.floor(Math.random() * 1000);
+  const child = spawn(process.execPath, ["src/workerServer.mjs"], {
+    cwd: backendDir,
+    env: {
+      ...process.env,
+      PORT: String(chosenPort),
+      ALLOW_EMULATOR_TOKENS: "true",
+      REQUIRE_APP_CHECK: "true"
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (d) => {
+    stdout += d.toString("utf8");
+  });
+  child.stderr.on("data", (d) => {
+    stderr += d.toString("utf8");
+  });
+
+  const workerUrl = `http://127.0.0.1:${chosenPort}`;
+  try {
+    const deadline = Date.now() + 10_000;
+    while (!stdout.includes("MYRAA APK Build Worker listening") && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.match(stdout, /MYRAA APK Build Worker listening on :\d+/, `stderr: ${stderr}`);
+    assert.doesNotMatch(stdout, /MYRAA Backend & APK Build Server/);
+
+    const healthRes = await fetch(`${workerUrl}/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.status, "ok");
+    assert.equal(health.service, "myraa-apk-build-worker");
+    assert.notEqual(health.service, "myraa-super-brain-backend");
+    assert.equal("buildWorkerConfigured" in health, false);
+
+    // Unauthenticated /v1/* requests must be rejected
+    const unauthCaps = await fetch(`${workerUrl}/v1/builds/capabilities`);
+    assert.equal(unauthCaps.status, 401);
+
+    // Authenticated without App Check must be rejected when REQUIRE_APP_CHECK=true
+    const alice = makeEmulatorJwt("worker_cli_alice");
+    const noAppCheckCaps = await fetch(`${workerUrl}/v1/builds/capabilities`, {
+      headers: { Authorization: `Bearer ${alice}` }
+    });
+    assert.equal(noAppCheckCaps.status, 401);
+
+    // Authenticated + App Check returns worker capabilities
+    const okCapsRes = await fetch(`${workerUrl}/v1/builds/capabilities`, {
+      headers: {
+        Authorization: `Bearer ${alice}`,
+        "X-Firebase-AppCheck": makeEmulatorJwt("valid_app_check")
+      }
+    });
+    assert.equal(okCapsRes.status, 200);
+    const okCaps = await okCapsRes.json();
+    assert.equal(okCaps.workerMode, "DEDICATED_DOCKER_WORKER");
+
+    // Super Brain / provider / studio routes do NOT exist on dedicated build worker
+    const mainRouteRes = await fetch(`${workerUrl}/v1/providers/status`, {
+      headers: {
+        Authorization: `Bearer ${alice}`,
+        "X-Firebase-AppCheck": makeEmulatorJwt("valid_app_check")
+      }
+    });
+    assert.equal(mainRouteRes.status, 404);
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise((resolve) => child.once("close", resolve));
+  }
 });
 
 test("Node backend without SDK rejects APK build preflight with 503 BEFORE queuing", async () => {
@@ -114,7 +197,7 @@ test("SDK-less Node API backend forwards capabilities, real Gradle APK builds, p
   const workerArtifactDir = path.join(tmpRoot, "worker-artifacts");
   const nodeStudioDir = path.join(tmpRoot, "node-studio");
 
-  // 1. Dedicated Worker Server (simulating Render Docker Worker with real SDK/Java/Gradle/apksigner + App Check enforcement)
+  // 1. Dedicated Worker Server (createMyraaWorkerServer with real SDK/Java/Gradle/apksigner + App Check enforcement)
   const workerAuth = createFirebaseAuthVerifier({
     allowEmulatorTokens: true,
     requireAppCheck: true
@@ -124,12 +207,9 @@ test("SDK-less Node API backend forwards capabilities, real Gradle APK builds, p
     artifactDir: workerArtifactDir,
     buildTimeoutMs: 180_000
   });
-  const workerServer = createMyraaBackendServer({
+  const workerServer = createMyraaWorkerServer({
     verifyAuth: workerAuth,
-    aiRouter: createAiProviderRouter({ env: {} }),
-    buildManager: realWorkerBuildManager,
-    studioStore: new MyraaAppProjectStore({ studioDir: path.join(tmpRoot, "worker-studio"), env: {} }),
-    workerUrl: ""
+    buildManager: realWorkerBuildManager
   });
   await new Promise((resolve) => workerServer.listen(0, "127.0.0.1", resolve));
   const workerBaseUrl = `http://127.0.0.1:${workerServer.address().port}`;

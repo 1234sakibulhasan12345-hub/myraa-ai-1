@@ -40,4 +40,4 @@ COPY .env.example ./.env.example
 
 ENV PORT=8080
 EXPOSE 8080
-CMD ["node", "src/server.mjs"]
+CMD ["node", "src/workerServer.mjs"]

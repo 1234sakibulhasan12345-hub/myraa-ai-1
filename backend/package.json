@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test test/*.test.mjs"
+    "start:worker": "node src/workerServer.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
   }
 }
