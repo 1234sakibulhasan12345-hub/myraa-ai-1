@@ -192,7 +192,13 @@ test("Node backend without SDK rejects APK build preflight with 503 BEFORE queui
   }
 });
 
-test("SDK-less Node API backend forwards capabilities, real Gradle APK builds, polling, and signed APK download to dedicated Worker URL", async () => {
+const realAndroidToolchainReady =
+  createBuildQueueManager({ env: process.env }).getCapabilities().apkBuildReady;
+
+test(
+  "SDK-less Node API backend forwards capabilities, real Gradle APK builds, polling, and signed APK download to dedicated Worker URL",
+  { skip: !realAndroidToolchainReady && "Requires Java, Android SDK, Gradle, and apksigner; unavailable on this host." },
+  async () => {
   const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "myraa-worker-proxy-e2e-"));
   const workerArtifactDir = path.join(tmpRoot, "worker-artifacts");
   const nodeStudioDir = path.join(tmpRoot, "node-studio");

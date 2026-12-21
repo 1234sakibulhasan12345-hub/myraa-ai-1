@@ -1,0 +1,55 @@
+# Companion Render Background Worker configuration for your EXISTING repository.
+# Do NOT create a new Web Service — keep https://myraa-super-brain-backend.onrender.com as your single HTTP API.
+# Merge these two entries into your existing Render Blueprint or add them manually in the Render Dashboard
+# pointing to the SAME GitHub repository and branch as myraa-super-brain-backend.
+
+services:
+  - type: worker
+    name: myraa-super-brain-sakib-worker
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile.sakib-worker
+    plan: starter
+    # Uses the exact same repository as myraa-super-brain-backend (separate from MYRAA's ./Dockerfile APK build worker)
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DEFAULT_TIMEZONE
+        value: Asia/Dhaka
+      - key: SAKIB_FIREBASE_PROJECT_ID
+        value: sgtopup-37092
+      - key: FIRESTORE_DATABASE_ID
+        value: ai-studio-android-sakibai-d3565548-81fc-46a3-b86d-2f25d3525377
+      - key: FIREBASE_STORAGE_BUCKET
+        sync: false
+      - key: SAKIB_FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REDIRECT_URI
+        value: https://myraa-super-brain-backend.onrender.com/api/oauth/youtube/callback
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: myraa-sakib-redis
+          property: connectionString
+      - key: VIDEO_PROVIDER_API_KEY
+        sync: false
+      - key: VIDEO_PROVIDER_ENDPOINT
+        sync: false
+      - key: VOICE_PROVIDER
+        value: elevenlabs
+      - key: VOICE_PROVIDER_API_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        sync: false
+
+  - type: keyvalue
+    name: myraa-sakib-redis
+    plan: starter
+    maxmemoryPolicy: noeviction
+    ipAllowList: []

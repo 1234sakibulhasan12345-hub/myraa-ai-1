@@ -321,7 +321,13 @@ test("Build security blocks path traversal, malicious Gradle RCE scripts, and re
   assert.equal(r3.status, 400);
 });
 
-test("End-to-End Real Gradle Build compiles an actual verified APK and enforces cross-user 403 isolation", async () => {
+const realAndroidToolchainReady =
+  createBuildQueueManager({ env: process.env }).getCapabilities().apkBuildReady;
+
+test(
+  "End-to-End Real Gradle Build compiles an actual verified APK and enforces cross-user 403 isolation",
+  { skip: !realAndroidToolchainReady && "Requires Java, Android SDK, Gradle, and apksigner; unavailable on this host." },
+  async () => {
   const aliceToken = makeEmulatorJwt("user_alice");
   const bobToken = makeEmulatorJwt("user_bob");
 

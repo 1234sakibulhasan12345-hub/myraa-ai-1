@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import http from "node:http";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   AppCheckRegistrarError,
   createAppCheckRegistrar
@@ -18,6 +20,12 @@ import { MyraaAutoBuildRepair } from "./appBuilder/MyraaAutoBuildRepair.mjs";
 import { MyraaProjectIntegrationEngine } from "./appBuilder/MyraaProjectIntegrationEngine.mjs";
 import { buildProjectZipArchive } from "./appBuilder/MyraaZipExporter.mjs";
 import { MyraaMasterOrchestrator } from "./superBrain/MyraaMasterOrchestrator.mjs";
+import {
+  getSakibHealthMetadata as defaultGetSakibHealthMetadata,
+  handleSakibProtectedRequest as defaultHandleSakibProtectedRequest,
+  handleSakibPublicRequest as defaultHandleSakibPublicRequest,
+  isSakibProtectedPath as defaultIsSakibProtectedPath
+} from "./sakibHttpBridge.mjs";
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
@@ -51,6 +59,25 @@ async function readJsonBody(req) {
 
 export function createMyraaBackendServer(options = {}) {
   const verifyAuth = options.verifyAuth || createFirebaseAuthVerifier(options);
+  const myraaProjectId = options.firebaseProjectId || process.env.FIREBASE_PROJECT_ID || "gen-lang-client-0645829429";
+  const sakibProjectId = (options.sakibFirebaseProjectId ?? process.env.SAKIB_FIREBASE_PROJECT_ID ?? "").trim();
+  const verifySakibAuth =
+    options.verifySakibAuth ||
+    (sakibProjectId && sakibProjectId !== myraaProjectId
+      ? createFirebaseAuthVerifier({
+          ...options,
+          firebaseProjectId: sakibProjectId,
+          requireAppCheck: process.env.SAKIB_REQUIRE_APP_CHECK === "true"
+        })
+      : verifyAuth);
+  const requireSakibAppCheck =
+    options.sakibRequireAppCheck ?? process.env.SAKIB_REQUIRE_APP_CHECK === "true";
+  const sakibHandlers = {
+    getSakibHealthMetadata: options.sakib?.getSakibHealthMetadata || defaultGetSakibHealthMetadata,
+    isSakibProtectedPath: options.sakib?.isSakibProtectedPath || defaultIsSakibProtectedPath,
+    handleSakibPublicRequest: options.sakib?.handleSakibPublicRequest || defaultHandleSakibPublicRequest,
+    handleSakibProtectedRequest: options.sakib?.handleSakibProtectedRequest || defaultHandleSakibProtectedRequest
+  };
   const aiRouter = options.aiRouter || createAiProviderRouter(options);
   const buildManager = options.buildManager || createBuildQueueManager(options);
   const remoteWorker = options.remoteWorker || createRemoteBuildWorkerClient(options);
@@ -94,14 +121,30 @@ export function createMyraaBackendServer(options = {}) {
 
     try {
       if (req.method === "GET" && pathname === "/health") {
+        const sakibHealth = await sakibHandlers.getSakibHealthMetadata();
         return sendJson(res, 200, {
           status: "ok",
           service: "myraa-super-brain-backend",
           appCheckAutoRegistrarConfigured: appCheckRegistrar.getStatus().configured,
           buildWorkerConfigured: remoteWorker.isConfigured(),
           corsAllowlistCount: corsHandler.allowedOrigins.size,
-          timestampEpochMs: Date.now()
+          timestampEpochMs: Date.now(),
+          ...sakibHealth
         });
+      }
+
+      // Public SAKIB AI YouTube OAuth callback MUST run BEFORE Firebase Auth verification.
+      if (await sakibHandlers.handleSakibPublicRequest(req, res, url)) {
+        return;
+      }
+
+      // Protected SAKIB AI YouTube automation endpoints use verified Firebase Auth UID.
+      if (sakibHandlers.isSakibProtectedPath(pathname)) {
+        const sakibAuthUser = await verifySakibAuth(req.headers, {
+          skipAppCheck: !requireSakibAppCheck
+        });
+        await sakibHandlers.handleSakibProtectedRequest(req, res, url, sakibAuthUser);
+        return;
       }
 
       // All /v1/* endpoints require verified Firebase ID token.
@@ -822,10 +865,10 @@ export function createMyraaBackendServer(options = {}) {
   });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const port = Number(process.env.PORT || 8088);
   const server = createMyraaBackendServer();
   server.listen(port, "0.0.0.0", () => {
-    console.log(`MYRAA Backend & APK Build Server listening on :${port}`);
+    console.log(`MYRAA Backend & SAKIB AI Server listening on :${port}`);
   });
 }
