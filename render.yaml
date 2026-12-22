@@ -5,7 +5,6 @@ services:
     rootDir: backend
     plan: free
     region: singapore
-    buildCommand: node -v
     buildCommand: npm ci && npm run build
     startCommand: node src/server.mjs
     healthCheckPath: /health
