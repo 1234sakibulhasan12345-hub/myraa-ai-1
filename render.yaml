@@ -5,7 +5,7 @@ services:
     rootDir: backend
     plan: free
     region: singapore
-    buildCommand: node -v
+    buildCommand: npm ci && npm run build
     startCommand: node src/server.mjs
     healthCheckPath: /health
     envVars:
@@ -30,4 +30,37 @@ services:
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
       - key: BUILD_WORKER_URL
+        sync: false
+      # SAKIB AI YouTube Automation Module (separate Firebase project to avoid colliding with MYRAA)
+      - key: SAKIB_FIREBASE_PROJECT_ID
+        value: sgtopup-37092
+      - key: FIRESTORE_DATABASE_ID
+        value: ai-studio-android-sakibai-d3565548-81fc-46a3-b86d-2f25d3525377
+      - key: SAKIB_FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: SAKIB_REQUIRE_APP_CHECK
+        value: "false"
+      - key: FIREBASE_STORAGE_BUCKET
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REDIRECT_URI
+        value: https://myraa-super-brain-backend.onrender.com/api/oauth/youtube/callback
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: DEFAULT_TIMEZONE
+        value: Asia/Dhaka
+      - key: APP_DEEP_LINK_REDIRECT
+        value: sakibai://oauth/youtube
+      - key: VIDEO_PROVIDER_API_KEY
+        sync: false
+      - key: VIDEO_PROVIDER_ENDPOINT
+        sync: false
+      - key: VOICE_PROVIDER_API_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
         sync: false

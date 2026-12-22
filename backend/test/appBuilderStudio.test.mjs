@@ -365,7 +365,13 @@ test("[Mocked AI + Server] Studio workspace enforces user ownership (403), snaps
   assert.equal(zipBuf[1], 0x4b);
 });
 
-test("[REAL Gradle Toolchain + Mocked Build Fixer] Compiles a real failing Android build, auto-repairs with AI, and produces a verified downloadable APK", async () => {
+const realAndroidToolchainReady =
+  createBuildQueueManager({ env: process.env }).getCapabilities().apkBuildReady;
+
+test(
+  "[REAL Gradle Toolchain + Mocked Build Fixer] Compiles a real failing Android build, auto-repairs with AI, and produces a verified downloadable APK",
+  { skip: !realAndroidToolchainReady && "Requires Java, Android SDK, Gradle, and apksigner; unavailable on this host." },
+  async () => {
   const alice = makeEmulatorJwt("alice_builder");
 
   // Create fresh project

@@ -2,14 +2,37 @@
   "name": "myraa-ai-super-brain-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "MYRAA AI SUPER BRAIN secure multi-AI proxy and isolated Android Gradle APK build server",
-  "type": "module",
+  "description": "MYRAA AI SUPER BRAIN + SAKIB AI unified backend (native Node.js http.createServer() + BullMQ + Redis + FFmpeg + Google OAuth 2.0 + Firebase Admin)",
+  "main": "src/server.mjs",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node src/server.mjs",
+    "start:worker": "node src/workerServer.mjs",
+    "worker": "node dist/worker.js",
+    "test": "node --test --test-concurrency=1 tests/integration.test.mjs tests/http-dispatcher.test.mjs tests/merged-server.test.mjs test/*.test.mjs",
+    "dev": "ts-node-dev --respawn --transpile-only src/server.ts"
+  },
   "engines": {
     "node": ">=22.0.0"
   },
-  "scripts": {
-    "start": "node src/server.mjs",
-    "start:worker": "node src/workerServer.mjs",
-    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+  "dependencies": {
+    "bullmq": "^5.34.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "firebase-admin": "^13.0.2",
+    "googleapis": "^144.0.0",
+    "helmet": "^8.0.0",
+    "ioredis": "^5.4.2",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.2",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^5.7.2"
   }
 }
