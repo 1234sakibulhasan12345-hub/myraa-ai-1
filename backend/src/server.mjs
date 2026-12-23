@@ -28,6 +28,13 @@ import {
 } from "./sakibHttpBridge.mjs";
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
+const TIKTOK_VERIFICATION_PATH =
+  "/api/social/oauth/callback/tiktok/tiktokRbXPDc5lN2ukye4D4J0J4RWhstnpeJUd.txt";
+
+const TIKTOK_VERIFICATION_BODY = Buffer.from(
+  "tiktok-developers-site-verification=RbXPDc5lN2ukye4D4J0J4RWhstnpeJUd",
+  "utf8"
+);
 
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
